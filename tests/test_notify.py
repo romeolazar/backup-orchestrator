@@ -194,3 +194,41 @@ def test_command_preview_matches_modes():
     ar = commands.preview({**base, "mode": "archive", "engine": "tar"}, "UGO", "NUC")
     assert ar["command"] == "" and "tar.gz" in ar["notes"][0]
     assert "--dry-run" in commands.join(commands.rsync_argv({**base, "mode": "backup"}, "a/", "b/", True))
+
+
+def test_big_output_keeps_head_and_tail(tmp_path):
+    from app.store import HEAD_OUTPUT, MAX_OUTPUT, shrink_output
+    small = "deleting a\n" * 1000
+    assert shrink_output(small) == small
+    big = "H" * 1000 + "x" * (MAX_OUTPUT + 500_000) + "TAIL"
+    out = shrink_output(big)
+    assert out.startswith("H" * 1000) and out.endswith("TAIL") and "omitted" in out
+    assert len(out) < MAX_OUTPUT + 100
+    db = RunDB(str(tmp_path))
+    rid = db.add("p", "n", time.time(), "ok", True, True, "s", "deleting one\n" * 5000)
+    assert db.get(rid)["output"].count("deleting one") == 5000
+
+
+def test_deleted_breakdown_and_sample_in_messages():
+    st = {"deleted": 617, "deleted_files": 282, "deleted_dirs": 335, "deleted_sample": ["Old Artist/Old Album/", "Old Artist/Old Album/01.mp3"]}
+    c = ctx(stats=st, dry=True)
+    t = telegram_text("ok", c)
+    assert "Would delete:</b> 617 (282 files, 335 folders)" in t and "Old Artist/Old Album/01.mp3" in t and "615 more" in t
+    _, htm, txt = email_parts("ok", c)
+    assert "282 files, 335 folders" in htm and "Old Artist/Old Album/" in htm and "Would be deleted" in htm
+    assert "Old Artist" in txt
+    assert "Old Artist" not in telegram_text("ok", ctx(stats={"deleted": 0}))
+
+
+def test_deletions_are_counted_by_kind(tmp_path):
+    from app.runner import Transfer
+    store = Store(str(tmp_path))
+    runner = Runner(store, Mounts(store), LogBuf(), RunDB(str(tmp_path)))
+    tr = Transfer({"name": "p", "mode": "sync", "engine": "rsync"}, True, True)
+    for line in ["deleting Old/Album/01.mp3", "deleting Old/Album/", "deleting Old/"]:
+        runner._parse(tr, line)
+    assert (tr.deleted, tr.del_files, tr.del_dirs) == (3, 1, 2)
+    st = runner._stats(tr)
+    assert st["deleted_files"] == 1 and st["deleted_dirs"] == 2 and st["deleted_sample"][0] == "Old/Album/01.mp3"
+    tr.files = 0
+    assert "3 deleted (1 files, 2 folders)" in runner._result(tr, "rsync", 0, "")[1]

@@ -73,6 +73,9 @@ class Transfer:
         self.sources = set()
         self.files = 0
         self.deleted = 0
+        self.del_files = 0
+        self.del_dirs = 0
+        self.del_names = []   # first few deletions, for the notification
         self.bytes = 0
         # exact progress (rsync): totals come from a scan before the copy starts
         self.total_bytes = None
@@ -190,6 +193,10 @@ class Runner:
         st = dict(tr.stats)
         st.setdefault("transferred", tr.files)
         st["deleted"] = max(st.get("deleted", 0), tr.deleted)
+        if tr.del_dirs:
+            st["deleted_files"], st["deleted_dirs"] = tr.del_files, tr.del_dirs
+        if tr.del_names:
+            st["deleted_sample"] = list(tr.del_names)
         st["failed"] = sum(tr.errs.values())
         if tr.free:
             st["free"], st["disk_total"] = tr.free
@@ -514,7 +521,7 @@ class Runner:
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env,
                                 start_new_session=True)
         tr.proc = proc
-        tail = deque(maxlen=400)
+        tail = deque(maxlen=200000)
         buf = ""
         fd = proc.stdout.fileno()
         while True:
@@ -526,10 +533,12 @@ class Runner:
             buf = parts.pop()
             for line in parts:
                 if line.strip():
-                    tail.append(line)
+                    if not (RSYNC_PROG.match(line) or RCLONE_PROG.search(line)):  # progress ticks are not log
+                        tail.append(line)
                     feed(line)
         if buf.strip():
-            tail.append(buf)
+            if not (RSYNC_PROG.match(buf) or RCLONE_PROG.search(buf)):
+                tail.append(buf)
             feed(buf)
         rc = proc.wait()
         return rc, "\n".join(tail)
@@ -562,6 +571,9 @@ class Runner:
             tr.file = m.group(1)
             if m.group(2) == "Deleted":
                 tr.deleted += 1
+                tr.del_files += 1
+                if len(tr.del_names) < 20:
+                    tr.del_names.append(m.group(1))
             else:
                 tr.files += 1
             return
@@ -592,6 +604,13 @@ class Runner:
             return
         if line.startswith("deleting "):
             tr.deleted += 1
+            name = line[9:]
+            if name.endswith("/"):
+                tr.del_dirs += 1
+            else:
+                tr.del_files += 1
+            if len(tr.del_names) < 20:
+                tr.del_names.append(name)
             tr.file = line
         elif tr.profile["engine"] == "rsync" and not line.startswith(RS_SKIP + ("sending ",)):
             tr.file = line.strip()
@@ -628,7 +647,7 @@ class Runner:
         if tr.bytes:
             parts.append(human(tr.bytes))
         if tr.deleted:
-            parts.append(f"{tr.deleted} deleted")
+            parts.append(f"{tr.deleted} deleted" + (f" ({tr.del_files} files, {tr.del_dirs} folders)" if tr.del_dirs else ""))
         summary = ", ".join(parts) + (" (dry run, nothing changed)" if tr.dry else "")
         if rc == 0:
             tr.pct = 100

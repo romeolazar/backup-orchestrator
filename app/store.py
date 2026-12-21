@@ -103,6 +103,18 @@ class Store:
                     return
 
 
+MAX_OUTPUT = 4_000_000
+HEAD_OUTPUT = 400_000
+
+
+def shrink_output(text):
+    """Keep the whole log when it is reasonable; otherwise its start and its end with a marker between."""
+    if len(text) <= MAX_OUTPUT:
+        return text
+    cut = len(text) - MAX_OUTPUT
+    return text[:HEAD_OUTPUT] + f"\n... {cut:,} characters omitted ...\n" + text[-(MAX_OUTPUT - HEAD_OUTPUT):]
+
+
 class RunDB:
     def __init__(self, data_dir=None):
         d = data_dir or DATA
@@ -123,7 +135,7 @@ class RunDB:
             cur = self.db.execute(
                 "INSERT INTO runs(profile_id,profile_name,started,ended,status,dry,manual,summary,output)"
                 " VALUES(?,?,?,?,?,?,?,?,?)",
-                (profile_id, profile_name, started, time.time(), status, int(dry), int(manual), summary, output[-20000:]),
+                (profile_id, profile_name, started, time.time(), status, int(dry), int(manual), summary, shrink_output(output)),
             )
             self.db.commit()
             return cur.lastrowid

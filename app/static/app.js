@@ -505,6 +505,18 @@ function profileBody() {
     excludes: $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean), enabled: $("#p_enabled").checked, notify: $("#p_notify").checked,
     keep: $("#p_keep").value, skip_unchanged: $("#p_skipun").checked };
 }
+// navigator.clipboard only exists on https or localhost; the NAS is usually plain http, so fall back to execCommand.
+async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall through */ }
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+  const host = document.querySelector("dialog[open]") || document.body;  // inside the open dialog, or the page behind a modal blocks focus
+  host.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
 let cmdTimer = 0, cmdSeq = 0;
 function refreshCommand() {
   clearTimeout(cmdTimer);
@@ -522,7 +534,7 @@ function refreshCommand() {
 $("#profDlg").addEventListener("input", refreshCommand);
 $("#profDlg").addEventListener("change", refreshCommand);
 $("#profDlg").addEventListener("click", (e) => { if (e.target.closest("[data-mode],#p_exAdd,.chip")) setTimeout(refreshCommand, 0); });
-$("#cmdCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#cmdText").textContent); toast("Command copied"); } catch { toast("Select the command and copy it"); } });
+$("#cmdCopy").addEventListener("click", async () => { toast((await copyText($("#cmdText").textContent)) ? "Command copied" : "Select the command and copy it"); });
 async function saveProfile() {
   const body = profileBody();
   try {
@@ -534,9 +546,27 @@ async function showOutput(id) {
   const r = await api("GET", "/api/runs/" + id);
   $("#outTitle").textContent = `${r.profile_name}${r.dry ? " (dry run)" : ""}`;
   $("#outMeta").textContent = `${new Date(r.started * 1000).toLocaleString()} · ${r.status.toUpperCase()} · ${r.summary}`;
-  $("#outPre").textContent = r.output || "(no output)";
+  outLines = (r.output || "").split("\n");
+  $("#outQ").value = ""; $("#outDl").href = `/api/runs/${id}/log`;
+  renderOutput();
   $("#outDlg").showModal();
 }
+let outLines = [];
+function renderOutput() {
+  const q = $("#outQ").value.trim().toLowerCase();
+  const all = outLines.filter((l) => !q || l.toLowerCase().includes(q));
+  const shown = all.slice(0, 20000);
+  $("#outPre").textContent = shown.length ? shown.join("\n") + (all.length > shown.length ? `\n... ${all.length - shown.length} more lines, use Download log` : "") : (q ? "(no line matches)" : "(no output)");
+  $("#outCount").textContent = q ? `${all.length} of ${outLines.length} lines` : `${outLines.length} lines`;
+}
+$("#outQ").addEventListener("input", renderOutput);
+$("#outDel").addEventListener("click", () => { $("#outQ").value = "deleting "; renderOutput(); });
+$("#outAll").addEventListener("click", () => { $("#outQ").value = ""; renderOutput(); });
+$("#outCopy").addEventListener("click", async () => {
+  const q = $("#outQ").value.trim().toLowerCase();
+  const text = outLines.filter((l) => !q || l.toLowerCase().includes(q)).join("\n");
+  toast((await copyText(text)) ? "Copied " + (q ? "the filtered lines" : "the whole output") : "Could not copy, use Download log");
+});
 
 // ---------- folder / share picker ----------
 const FOLDER_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';

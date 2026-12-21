@@ -23,14 +23,20 @@ services:
 
 Open `http://<host>:8787`. Images for linux/amd64 and linux/arm64.
 
-## What's new in 0.4.4
+## What's new in 0.4.5
 
-**Profiles**
-- The profile dialog now shows the **exact command** that will run (rsync, rclone or the archive description), with repository names instead of internal paths, a Copy button and an info bubble. It updates as you change the type, folders, excludes or engine, and notes what `--delete` or `--remove-source-files` will do. A dry run is the same command with `--dry-run`.
-- Every run writes the command it executed to the **Logs** (`Command: ...`).
-- **Exclude patterns:** new profiles start with common junk excluded: NAS recycle bins and snapshots (`#recycle`, `@eaDir`, `#snapshot`), macOS files (`.DS_Store`, `._*`, `.Spotlight-V100` and others) and Windows files (`Thumbs.db`, `desktop.ini`, `$RECYCLE.BIN`, `System Volume Information`). In existing profiles, the button **Add common system files** adds the ones that are missing.
+**Run output and logs**
+- The **full log of a run is kept** (up to 4 MB; for bigger ones the start and the end). Before, only the last 400 lines were saved, so the first part of a long dry run, with the `deleting ...` lines, was lost. Progress ticks are no longer stored as log lines.
+- The output dialog has a **filter**, a **deleting** button that shows only deletions, **Copy** (copies what is filtered) and **Download log** (a `.log` file).
+
+**Deletions**
+- The summary of a Sync or Mirror run says how many files and folders were deleted, for example "617 deleted (282 files, 335 folders)".
+- Telegram and e-mail messages show the same breakdown and the first deleted names (8 in Telegram, 20 in e-mail). For a dry run they say "Would delete".
+
+**Fixes**
+- The **Copy** buttons (the profile command and the run output) did not work when the app is opened over plain `http://`, because browsers only allow the clipboard API on https or localhost. They now fall back to a method that works on http.
 
 **Upgrade notes**
-- `docker compose pull && docker compose up -d`, then a hard refresh in the browser. Existing profiles keep their excludes as they are.
+- `docker compose pull && docker compose up -d`, then a hard refresh in the browser. Logs of runs made before the update stay as they were saved.
 
 Older releases: https://github.com/romeolazar/backup-orchestrator/blob/main/CHANGELOG.md

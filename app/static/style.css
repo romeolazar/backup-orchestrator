@@ -200,3 +200,8 @@ input[type=time]{width:100%;min-height:44px;padding:0 12px;border:1px solid var(
 .cmdh{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
 .cmdtext{margin:0;padding:10px 12px;border-radius:6px;background:var(--bg);border:1px solid var(--bd2);font:12px/1.6 var(--font);color:var(--ink);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
 .cmdbox #cmdNotes{margin-top:8px;line-height:1.6}
+
+.outbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.outbar input{flex:1 1 240px;min-width:160px;height:34px;min-height:34px}
+.outbar .grow{flex:1}
+.outbar a.btn{text-decoration:none;display:inline-flex;align-items:center}

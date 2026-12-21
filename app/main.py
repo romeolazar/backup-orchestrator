@@ -388,6 +388,20 @@ def runs_count(profile: str | None = None):
     return {"total": db.count(profile)}
 
 
+@app.get("/api/runs/{rid}/log")
+def run_log(rid: int):
+    from fastapi.responses import PlainTextResponse
+    r = db.get(rid)
+    if not r:
+        bad("Run not found", 404)
+    slug = "".join(ch if ch.isalnum() else "-" for ch in r["profile_name"]).strip("-").lower() or "run"
+    stamp = time.strftime("%Y%m%d-%H%M", time.localtime(r["started"]))
+    head = (f"{r['profile_name']}{' (dry run)' if r['dry'] else ''} - {r['status']}\n{r['summary']}\n"
+            f"Started {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['started']))}\n{'-' * 60}\n")
+    return PlainTextResponse(head + (r.get("output") or "") + "\n",
+                             headers={"Content-Disposition": f'attachment; filename="{slug}-{stamp}.log"'})
+
+
 @app.get("/api/runs/{rid}")
 def run_detail(rid: int):
     r = db.get(rid)

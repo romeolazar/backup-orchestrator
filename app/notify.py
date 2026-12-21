@@ -243,7 +243,7 @@ def stat_rows(ctx):
     if st.get("transferred") is not None and (st["transferred"] or st.get("total_files") is not None):
         rows.append(("Would transfer" if dry else "Transferred", f"{st['transferred']:,}", "🆕"))
     if st.get("deleted"):
-        rows.append(("Would delete" if dry else "Deleted", f"{st['deleted']:,}", "🗑️"))
+        rows.append(("Would delete" if dry else "Deleted", f"{st['deleted']:,}" + deleted_detail(st), "🗑️"))
     if st.get("failed"):
         rows.append(("Failed", f"{st['failed']:,}", "⚠️"))
     if ctx.get("bytes"):
@@ -256,6 +256,16 @@ def stat_rows(ctx):
         used = round(100 * (st["disk_total"] - st["free"]) / st["disk_total"])
         rows.append((f"{ctx.get('dst_name') or 'Destination'} free space", f"{human_bytes(st['free'])} ({used}% used)", "💾"))
     return rows
+
+
+def deleted_detail(st):
+    return f" ({st['deleted_files']:,} files, {st['deleted_dirs']:,} folders)" if st.get("deleted_dirs") else ""
+
+
+def deleted_sample(ctx, limit):
+    """The first deletions (names only), or [] when there is nothing to list."""
+    st = ctx.get("stats") or {}
+    return [x for x in (st.get("deleted_sample") or [])][:limit] if st.get("deleted") else []
 
 
 def telegram_text(kind, ctx):
@@ -271,6 +281,12 @@ def telegram_text(kind, ctx):
         if rows:
             lines.append("━━━━━━━━━━━━━━━━━")
             lines += [f"{e} <b>{_x(k)}:</b> {_x(v)}" for k, v, e in rows]
+    sample = deleted_sample(ctx, 8) if kind in ("ok", "warn", "stopped") else []
+    if sample:
+        total = (ctx.get("stats") or {}).get("deleted", len(sample))
+        title = "Would delete" if ctx.get("dry") else "Deleted"
+        more = f"\n... and {total - len(sample):,} more" if total > len(sample) else ""
+        lines.append(f"<b>{title}, first {len(sample)}:</b>\n<pre>" + _x("\n".join(s[:70] for s in sample) + more) + "</pre>")
     if kind == "error" and ctx.get("output_tail"):
         lines.append("<pre>" + _x("\n".join(ctx["output_tail"].splitlines()[-6:])[-600:]) + "</pre>")
     return "\n".join(lines)
@@ -325,7 +341,8 @@ def email_parts(kind, ctx):
         if ctx.get("bytes"):
             tiles.append(("Would send" if dry else "Data sent", human_bytes(ctx["bytes"]), ""))
         if st.get("deleted"):
-            tiles.append(("Would delete" if dry else "Deleted", f"{st['deleted']:,}", "files"))
+            tiles.append(("Would delete" if dry else "Deleted", f"{st['deleted']:,}",
+                          f"{st['deleted_files']:,} files, {st['deleted_dirs']:,} folders" if st.get("deleted_dirs") else "files"))
         if st.get("failed"):
             tiles.append(("Failed", f"{st['failed']:,}", "files"))
         if dur:
@@ -370,6 +387,14 @@ def email_parts(kind, ctx):
         lines = "\n".join(ctx["output_tail"].splitlines()[-15:])
         tail = (f'<div style="margin-top:22px;font:600 12px {SANS};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">Last lines of the log</div>'
                 f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {MONO};white-space:pre-wrap;word-break:break-word">{_x(lines)}</pre>')
+    sample = deleted_sample(ctx, 20) if finished and kind != "error" else []
+    if sample:
+        total = st.get("deleted", len(sample))
+        more = f"\n... and {total - len(sample):,} more" if total > len(sample) else ""
+        tail += (f'<div style="margin-top:22px;font:600 12px {SANS};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">'
+                 f'{"Would be deleted" if dry else "Deleted"}, first {len(sample)}</div>'
+                 f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {MONO};'
+                 f'white-space:pre-wrap;word-break:break-word">{_x(chr(10).join(sample) + more)}</pre>')
     note = ""
     if ctx.get("attached"):
         note = f'<div style="margin-top:14px;font:12px {SANS};color:#6B7585">The full log is attached: {_x(ctx["attached"])}</div>'
@@ -395,6 +420,8 @@ def email_parts(kind, ctx):
         lines_txt.append(f"{label}: {value}{' ' + sub if sub else ''}")
     if finished and st.get("free") is not None and st.get("disk_total"):
         lines_txt.append(f"{ctx.get('dst_name') or 'Destination'} free space: {human_bytes(st['free'])} of {human_bytes(st['disk_total'])}")
+    if finished and deleted_sample(ctx, 20):
+        lines_txt.append(f"{'Would be deleted' if dry else 'Deleted'}, first items: " + "; ".join(deleted_sample(ctx, 10)))
     txt = "\n".join(lines_txt)
     if ctx.get("output_tail") and kind in ("warn", "error"):
         txt += "\n\nLast lines of the log:\n" + "\n".join(ctx["output_tail"].splitlines()[-15:])

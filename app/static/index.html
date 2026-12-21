@@ -289,7 +289,17 @@
 
 <!-- RUN OUTPUT DIALOG -->
 <dialog id="outDlg"><div class="dlg">
-  <h3 id="outTitle">Run output</h3><p class="mute" id="outMeta"></p><pre id="outPre"></pre>
+  <h3 id="outTitle">Run output</h3><p class="mute" id="outMeta"></p>
+  <div class="outbar">
+    <input type="text" id="outQ" class="mono" placeholder="Filter lines, for example: deleting" aria-label="Filter output lines" autocomplete="off">
+    <button class="btn sm" type="button" id="outDel">deleting</button>
+    <button class="btn sm" type="button" id="outAll">All</button>
+    <span class="small mute" id="outCount"></span>
+    <span class="grow"></span>
+    <button class="btn sm" type="button" id="outCopy">Copy</button>
+    <a class="btn sm" id="outDl" download>Download log</a>
+  </div>
+  <pre id="outPre"></pre>
   <div class="row" style="justify-content:flex-end"><button class="btn pri" type="button" data-close>Close</button></div>
 </div></dialog>
 
