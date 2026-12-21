@@ -158,6 +158,7 @@ def clean_profile(body, source_ids, existing=None):
         "older_than_days": _int(body.get("older_than_days"), 1, 36500, "Age", 90),
         "verify": bool(body.get("verify", True)),
         "excludes": excludes,
+        "notify": bool(body.get("notify", True)),
         "runtime": existing.get("runtime", {}),
     }
 

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, browse, power
+from .notify import Notifier
 from .logbuf import LogBuf
 from .mounts import MountError, Mounts
 from .runner import Runner, Scheduler
@@ -24,7 +25,8 @@ store = Store()
 logbuf = LogBuf(os.path.join(DATA, "logs", "backup-orchestrator.log"))
 db = RunDB()
 mounts = Mounts(store)
-runner = Runner(store, mounts, logbuf, db)
+notifier = Notifier(store, logbuf)
+runner = Runner(store, mounts, logbuf, db, notifier)
 scheduler = Scheduler(store, runner, logbuf)
 browser = browse.Browser(mounts)
 reach = {}  # source id -> bool, refreshed in the background (never wakes anything)
@@ -127,7 +129,7 @@ def state():
     return {"version": __version__, "now": time.time(),
             "sources": [public_source(s) for s in store.all("sources")],
             "profiles": [public_profile(p) for p in store.all("profiles")],
-            "transfers": runner.transfers()}
+            "transfers": runner.transfers(), "settings": notifier.public()}
 
 
 # ---- sources ---------------------------------------------------------
@@ -343,6 +345,40 @@ def run_detail(rid: int):
     if not r:
         bad("Run not found", 404)
     return r
+
+
+# ---- settings and notifications ----------------------------------------
+@app.get("/api/settings")
+def get_settings():
+    return notifier.public()
+
+
+@app.put("/api/settings")
+def put_settings(body: dict):
+    try:
+        return notifier.update(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/settings/test/{channel}")
+def test_notification(channel: str, body: dict):
+    try:
+        notifier.test(channel, body)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/settings/telegram-chats")
+def telegram_chats(body: dict):
+    token = (body.get("token") or "").strip() or store.secrets.dec(notifier.cfg()["telegram"]["token_enc"])
+    if not token:
+        raise HTTPException(400, "Enter the bot token first")
+    try:
+        return {"chats": notifier.telegram_chats(token)}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Telegram error: {e}")
 
 
 # ---- ssh key for power-off commands -----------------------------------

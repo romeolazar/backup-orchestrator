@@ -42,12 +42,13 @@ class Store:
         os.makedirs(self.dir, exist_ok=True)
         self.path = os.path.join(self.dir, "config.json")
         self.lock = threading.RLock()
-        self.data = {"sources": [], "profiles": []}
+        self.data = {"sources": [], "profiles": [], "settings": {}}
         if os.path.exists(self.path):
             with open(self.path) as f:
                 loaded = json.load(f)
             for k in self.KINDS:
                 self.data[k] = loaded.get(k, [])
+            self.data["settings"] = loaded.get("settings", {})
         self.secrets = Secrets(self.dir)
 
     def _save(self):
@@ -56,6 +57,15 @@ class Store:
         with os.fdopen(fd, "w") as f:
             json.dump(self.data, f, indent=2)
         os.replace(tmp, self.path)
+
+    def settings(self):
+        with self.lock:
+            return copy.deepcopy(self.data["settings"])
+
+    def set_settings(self, d):
+        with self.lock:
+            self.data["settings"] = copy.deepcopy(d)
+            self._save()
 
     def all(self, kind):
         with self.lock:

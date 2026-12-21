@@ -7,7 +7,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
-<script>document.documentElement.dataset.theme=localStorage.getItem("bo-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")</script>
+<script src="theme.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -18,14 +18,18 @@
     <div><h1>Backup Orchestrator</h1><p class="sub" id="summary">Loading…</p></div>
   </div>
   <div class="row">
-    <button class="btn" id="themeBtn" type="button">Dark theme</button>
-    <button class="btn pri" type="button" data-act="add-source">+ Add Source</button>
+    <button class="ibtn" id="themeBtn" type="button"></button>
+    <button class="ibtn" id="settingsBtn" type="button" title="Settings" aria-label="Settings"></button>
+    <button class="btn pri" type="button" data-act="add-source">+ Add repository</button>
   </div>
 </header>
 
 <section>
-  <div class="sec"><h2>Sources <span class="hint">SMB shares, NFS exports and folders on the Docker host</span></h2></div>
-  <div id="sources" class="grid"></div>
+  <div class="sec">
+    <div><h2>Repositories</h2><span class="hint">SMB shares, NFS exports and folders on the Docker host</span></div>
+    <button class="ibtn" id="repoAll" type="button"></button>
+  </div>
+  <div id="sources" class="grid repos"></div>
 </section>
 
 <section id="transfersSec" hidden>
@@ -56,7 +60,7 @@
 
 <!-- SOURCE DIALOG -->
 <dialog id="srcDlg"><form method="dialog" class="dlg" id="srcForm" onsubmit="return false">
-  <h3 id="srcTitle">New source</h3>
+  <h3 id="srcTitle">New repository</h3>
   <div><span class="l">Type</span><div class="row" id="srcTypes">
     <button class="btn" type="button" data-type="smb">SMB share</button>
     <button class="btn" type="button" data-type="nfs">NFS share</button>
@@ -95,7 +99,7 @@
   <div class="row" style="justify-content:space-between">
     <div class="row"><button class="btn" type="button" id="srcTest">Test connection</button><button class="btn" type="button" id="srcWake" hidden>Wake and test</button>
       <button class="btn danger" type="button" id="srcDel" hidden>Delete</button></div>
-    <div class="row"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="srcSave">Save source</button></div>
+    <div class="row"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="srcSave">Save repository</button></div>
   </div>
 </form></dialog>
 
@@ -134,12 +138,54 @@
   <div class="fields">
     <div class="wide"><label class="l" for="p_ex">Exclude patterns (comma separated)</label><input type="text" id="p_ex" class="mono" placeholder="*.tmp, .DS_Store, @eaDir"></div>
     <div><span class="l">Automatic runs</span><label class="chk"><input type="checkbox" id="p_enabled" checked> Enabled</label></div>
+    <div><span class="l">Notifications</span><label class="chk"><input type="checkbox" id="p_notify" checked> Send for this profile</label></div>
   </div>
   <div id="profMsg" class="msg err" hidden></div>
   <div class="row" style="justify-content:space-between">
     <button class="btn danger" type="button" id="profDel" hidden>Delete</button>
     <div class="row" style="margin-left:auto"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="profSave">Save profile</button></div>
   </div>
+</form></dialog>
+
+<!-- SETTINGS DIALOG -->
+<dialog id="setDlg"><form class="dlg" onsubmit="return false">
+  <h3>Settings</h3>
+  <div class="setsec first">
+    <h4>Appearance</h4>
+    <div><span class="l">Accent colour</span><div class="row" id="swatches"></div></div>
+    <label class="chk"><span class="switch"><input type="checkbox" id="st_neutral"><i></i></span> Neutral app title (do not colour it with the accent)</label>
+  </div>
+  <div class="setsec">
+    <h4>Send a notification when</h4>
+    <div class="evgrid" id="evGrid"></div>
+    <label class="chk"><input type="checkbox" id="st_dry"> Also for dry runs</label>
+    <p class="mute small">Each profile can opt out in its own settings.</p>
+  </div>
+  <div class="setsec">
+    <div class="split"><h4>Telegram</h4><label class="chk"><span class="switch"><input type="checkbox" id="tg_on"><i></i></span> Enabled</label></div>
+    <div class="fields">
+      <div><label class="l" for="tg_token">Bot token</label><input type="password" id="tg_token" autocomplete="off" placeholder="123456:ABC… from @BotFather"></div>
+      <div><label class="l" for="tg_chat">Chat ID</label><div class="inrow"><input type="text" id="tg_chat" class="mono" placeholder="-1001234567890"><button class="btn" type="button" id="tgFind">Find</button></div></div>
+    </div>
+    <div class="row"><button class="btn sm" type="button" id="tgTest">Send test message</button><span class="mute small">Write to your bot once in Telegram, then press Find.</span></div>
+    <div id="tgMsg" class="msg" hidden></div>
+  </div>
+  <div class="setsec">
+    <div class="split"><h4>E-mail (SMTP, HTML summary)</h4><label class="chk"><span class="switch"><input type="checkbox" id="em_on"><i></i></span> Enabled</label></div>
+    <div class="fields">
+      <div><label class="l" for="em_host">SMTP server</label><input type="text" id="em_host" class="mono" placeholder="smtp.example.com"></div>
+      <div><label class="l" for="em_port">Port</label><input type="number" id="em_port" min="1" max="65535" value="587"></div>
+      <div><label class="l" for="em_sec">Security</label><select id="em_sec"><option value="starttls">STARTTLS (587)</option><option value="ssl">SSL/TLS (465)</option><option value="none">None (25)</option></select></div>
+      <div><label class="l" for="em_user">Username</label><input type="text" id="em_user" autocomplete="off"></div>
+      <div><label class="l" for="em_pass">Password</label><input type="password" id="em_pass" autocomplete="new-password"></div>
+      <div><label class="l" for="em_from">From address</label><input type="text" id="em_from" placeholder="backup@example.com"></div>
+      <div class="wide"><label class="l" for="em_to">Send to (comma separated)</label><input type="text" id="em_to" placeholder="you@example.com"></div>
+    </div>
+    <div class="row"><button class="btn sm" type="button" id="emTest">Send test e-mail</button></div>
+    <div id="emMsg" class="msg" hidden></div>
+  </div>
+  <div id="setMsg" class="msg err" hidden></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="setSave">Save settings</button></div>
 </form></dialog>
 
 <!-- FOLDER / SHARE PICKER -->

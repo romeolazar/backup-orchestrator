@@ -87,3 +87,29 @@ pre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--logbg);c
 .pickrow:last-child{border-bottom:0}.pickrow:hover{background:var(--hov)}
 .pickrow svg{flex:none;color:var(--acc)}
 .pickrow.up{color:var(--mute)}
+.ibtn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:8px;border:1px solid var(--bd3);background:var(--card);color:var(--ink2);cursor:pointer;padding:0}
+.ibtn:hover{background:var(--hov);color:var(--ink)}.ibtn:disabled{opacity:.45;cursor:default}
+.ibtn.sm{width:36px;height:36px}.ibtn.pri{background:var(--acc);border-color:var(--acc);color:var(--onacc)}.ibtn.pri:hover{background:var(--acc2)}
+.ibtn.danger{color:var(--err-fg)}
+.btn .ic{vertical-align:-4px;margin-right:6px}
+.repos{align-items:flex-start}
+.repo{padding:14px 16px!important;gap:10px!important}
+.repohead{width:100%;display:flex;align-items:center;gap:12px;background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:8px}
+.rico{flex:none;width:40px;height:40px;border-radius:10px;background:var(--selbg);color:var(--acc);display:grid;place-items:center}
+.rname{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.rname b{font:600 16px Inter,system-ui,sans-serif;overflow-wrap:anywhere}
+.chev{flex:none;color:var(--mute);transition:transform .2s}
+.repohead[aria-expanded=false] .chev{transform:rotate(-90deg)}
+.repobody{display:flex;flex-direction:column;gap:12px;padding-top:6px}
+.acts{display:flex;gap:8px}
+.setsec{display:flex;flex-direction:column;gap:12px;padding-top:18px;border-top:1px solid var(--bd2)}
+.setsec.first{border-top:0;padding-top:0}
+h4{margin:0;font:600 15px Inter,system-ui,sans-serif}
+.evgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 16px}
+.sw{width:34px;height:34px;border-radius:50%;border:2px solid var(--card);box-shadow:0 0 0 1px var(--bd3);cursor:pointer;padding:0}
+.sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
+.swc{position:relative;width:34px;height:34px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 1px var(--bd3);background:conic-gradient(#e84d4d,#e8c34d,#6fe84d,#4de8d0,#4d6fe8,#c34de8,#e84d4d)}
+.swc[data-on=true]{box-shadow:0 0 0 3px var(--ink)}
+.swc input{position:absolute;inset:-6px;width:60px;height:60px;opacity:0;cursor:pointer}
+.eta{font-variant-numeric:tabular-nums}
+@media (max-width:640px){.top{align-items:flex-start}}

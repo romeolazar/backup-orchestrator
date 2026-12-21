@@ -57,7 +57,27 @@ const MODES = {
 };
 const INTERVAL_LABEL = { 5: "Every 5 min", 15: "Every 15 min", 30: "Every 30 min", 60: "Every 60 min", 120: "Every 120 min", off: "Manual only" };
 
+const IC = {
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  test: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>',
+  play: '<path d="M6 4l14 8-14 8z"/>',
+  flask: '<path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3"/><path d="M7.5 15h9"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+  smb: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>',
+  nfs: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  local: '<path d="M22 12H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/><path d="M6 16h.01M10 16h.01"/>',
+};
+const svg = (n, sz = 20) => `<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
+const ibtn = (act, id, icon, label, { cls = "", off = false } = {}) => `<button class="ibtn sm ${cls}" data-act="${act}" data-id="${id}" title="${label}" aria-label="${label}"${off ? " disabled" : ""}>${svg(icon, 18)}</button>`;
+
 let S = { sources: [], profiles: [], transfers: [], now: 0 };
+const collapsed = new Set(JSON.parse(localStorage.getItem("bo-collapsed") || "[]"));
+const saveCollapsed = () => localStorage.setItem("bo-collapsed", JSON.stringify([...collapsed]));
 let logLevel = "All", logProfile = "";
 const lastHtml = {};
 
@@ -106,7 +126,7 @@ function addr(s) {
   return s.type === "smb" ? `//${s.host}/${s.share}` : s.type === "nfs" ? `${s.host}:${s.share}` : s.path;
 }
 function renderSources() {
-  if (!S.sources.length) return `<div class="card empty" style="flex:1">No sources yet. Add an SMB share, an NFS export or a local folder to begin.</div>`;
+  if (!S.sources.length) return `<div class="card empty" style="flex:1">No repositories yet. Add an SMB share, an NFS export or a local folder to begin.</div>`;
   return S.sources.map((s) => {
     const [label, cls] = STATUS[s.status] || [s.status, "idle"];
     const type = s.type === "local" ? "Local" : `${s.type.toUpperCase()} ${s.version}`;
@@ -116,26 +136,33 @@ function renderSources() {
     const usage = u ? `<div><div class="split small mute" style="margin-bottom:6px"><span>Used</span><span>${bytes(u.used)} / ${bytes(u.total)}</span></div>
       <div class="track" style="height:6px"><div class="fill" style="width:${Math.min(100, Math.round(u.used / u.total * 100))}%"></div></div></div>`
       : `<div class="small mute">Usage shows after the first mount</div>`;
-    return `<div class="card">
-      <div class="split"><div style="min-width:0"><h3 style="font:600 16px Inter,sans-serif">${esc(s.name)}</h3>
-        <div class="mono small" style="margin-top:4px;word-break:break-all;color:var(--ink2)">${esc(addr(s))}</div></div>
-        <span class="badge b-${cls}">${label}</span></div>
-      <div class="row" style="gap:6px"><span class="badge b-run">${esc(type)}</span><span class="badge ${power.startsWith("WoL") ? "b-warn" : "b-idle"}">${esc(power)}</span></div>
-      ${usage}
-      <div class="row"><button class="btn sm" data-act="test-source" data-id="${s.id}">Test</button><button class="btn sm" data-act="edit-source" data-id="${s.id}">Edit</button></div>
+    const open = !collapsed.has(s.id);
+    return `<div class="card repo">
+      <button class="repohead" type="button" data-act="toggle-repo" data-id="${s.id}" aria-expanded="${open}" aria-label="${esc(s.name)}, ${label}">
+        <span class="rico">${svg(s.type, 22)}</span>
+        <span class="rname"><b>${esc(s.name)}</b>${open ? `<span class="mono small" style="word-break:break-all;color:var(--ink2)">${esc(addr(s))}</span>` : ""}</span>
+        <span class="badge b-${cls}">${label}</span><span class="chev">${svg("chev", 18)}</span>
+      </button>
+      ${open ? `<div class="repobody">
+        <div class="row" style="gap:6px"><span class="badge b-run">${esc(type)}</span><span class="badge ${power.startsWith("WoL") ? "b-warn" : "b-idle"}">${esc(power)}</span></div>
+        ${usage}
+        <div class="acts">${ibtn("test-source", s.id, "test", "Test connection")}${ibtn("edit-source", s.id, "edit", "Edit repository")}</div>
+      </div>` : ""}
     </div>`;
   }).join("");
 }
 function renderTransfers() {
   return S.transfers.map((t) => {
     const w = t.pct == null ? 0 : t.pct;
+    const files = t.total_files != null ? `${t.files_done} of ${t.total_files} files` : "";
+    const stats = [t.done, files, t.speed, t.eta && "ETA " + t.eta].filter(Boolean).join(" · ");
     return `<div class="card">
       <div class="split"><div><h3 style="font:600 16px Inter,sans-serif">${esc(t.name)} ${t.dry ? '<span class="badge b-warn">dry run</span>' : ""}</h3>
         <div class="mono small" style="margin-top:4px;color:var(--ink2)">${esc(t.route)} · ${esc(t.engine)}</div></div>
-        <button class="btn sm" data-act="stop" data-id="${t.id}">Stop</button></div>
-      <div><div class="split" style="font-weight:600;margin-bottom:6px"><span>${esc(t.phase)}</span><span>${t.pct == null ? "" : t.pct + "%"}</span></div>
-        <div class="track" style="height:10px"><div class="fill ${t.pct == null ? "indet" : ""}" style="width:${w}%"></div></div></div>
-      <div class="mono small" style="line-height:1.7;color:var(--ink2)">${esc(t.file || " ")}<br>${esc([t.done, t.speed, t.eta && "ETA " + t.eta].filter(Boolean).join(" · ") || " ")}</div>
+        <button class="btn sm danger" data-act="stop" data-id="${t.id}">${svg("stop", 14)}Stop</button></div>
+      <div><div class="split" style="font-weight:600;margin-bottom:6px"><span>${esc(t.phase)}</span><span class="eta">${t.pct == null ? "" : t.pct + "%"}</span></div>
+        <div class="track" style="height:10px" role="progressbar" aria-label="${esc(t.phase)}" ${t.pct == null ? "" : `aria-valuemin="0" aria-valuemax="100" aria-valuenow="${t.pct}"`}><div class="fill ${t.pct == null ? "indet" : ""}" style="width:${w}%"></div></div></div>
+      <div class="mono small" style="line-height:1.7;color:var(--ink2)"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.file || " ")}</div><div class="eta">${esc(stats || " ")}</div></div>
     </div>`;
   }).join("");
 }
@@ -162,22 +189,27 @@ function renderProfiles() {
       <td>${esc(auto)}${next}</td>
       <td>${lastRunBadge(p)}</td>
       <td><label class="switch" title="Automatic runs"><input type="checkbox" data-act="toggle" data-id="${p.id}" ${p.enabled ? "checked" : ""} aria-label="Enable ${esc(p.name)}"><i></i></label></td>
-      <td style="white-space:nowrap"><button class="btn sm" data-act="run" data-id="${p.id}" ${p.active ? "disabled" : ""}>Run now</button>
-        <button class="btn sm" data-act="dry" data-id="${p.id}" ${p.active ? "disabled" : ""}>Dry run</button>
-        <button class="btn sm" data-act="edit-profile" data-id="${p.id}">Edit</button></td></tr>`;
+      <td><div class="acts">${ibtn("run", p.id, "play", "Run now", { cls: "pri", off: p.active })}${ibtn("dry", p.id, "flask", "Dry run (changes nothing)", { off: p.active })}${ibtn("edit-profile", p.id, "edit", "Edit profile")}</div></td></tr>`;
   }).join("");
   return `<table><thead><tr><th>Profile</th><th>Type</th><th>Route</th><th>Engine</th><th>Auto transfer</th><th>Last run</th><th>On</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 function renderSummary() {
   const bad = S.sources.filter((s) => ["offline", "missing"].includes(s.status)).length;
   const lastBad = S.profiles.filter((p) => p.last_run && ["error", "warn"].includes(p.last_run.status) && !p.active).length;
-  const parts = [`${S.sources.length} source${S.sources.length === 1 ? "" : "s"}`, `${S.profiles.length} profile${S.profiles.length === 1 ? "" : "s"}`,
+  const parts = [`${S.sources.length} repositor${S.sources.length === 1 ? "y" : "ies"}`, `${S.profiles.length} profile${S.profiles.length === 1 ? "" : "s"}`,
     `${S.transfers.length} running`];
   if (bad) parts.push(`${bad} unreachable`);
   if (lastBad) parts.push(`${lastBad} with warnings or errors`);
   $("#summary").textContent = parts.join(" · ");
 }
+function renderRepoAll() {
+  const anyOpen = S.sources.some((s) => !collapsed.has(s.id));
+  const b = $("#repoAll"), label = anyOpen ? "Collapse all" : "Expand all";
+  b.hidden = S.sources.length < 2; b.title = label; b.setAttribute("aria-label", label);
+  const h = `${svg("chev", 18)}`; if (lastHtml.repoAll !== h + anyOpen) { lastHtml.repoAll = h + anyOpen; b.innerHTML = h; b.querySelector("svg").style.transform = anyOpen ? "" : "rotate(-90deg)"; }
+}
 function render() {
+  renderRepoAll();
   setHtml("#sources", renderSources());
   setHtml("#transfers", renderTransfers());
   $("#transfersSec").hidden = !S.transfers.length;
@@ -201,7 +233,7 @@ async function renderLogs() {
   if (lastHtml.lv !== lv) { lastHtml.lv = lv; $("#logLevels").innerHTML = lv; }
 }
 async function refresh() {
-  try { S = await api("GET", "/api/state"); render(); await renderLogs(); } catch (e) { $("#summary").textContent = "Cannot reach the server: " + e.message; }
+  try { S = await api("GET", "/api/state"); applyAppearance(); render(); await renderLogs(); } catch (e) { $("#summary").textContent = "Cannot reach the server: " + e.message; }
 }
 
 // ---------- source dialog ----------
@@ -220,7 +252,7 @@ function srcMsg(text, ok) { const m = $("#srcMsg"); m.hidden = !text; m.textCont
 function openSource(id) {
   editSrc = id ? S.sources.find((s) => s.id === id) : null;
   const s = editSrc || { type: "smb", wol: {}, poweroff: {} };
-  $("#srcTitle").textContent = editSrc ? "Edit source" : "New source";
+  $("#srcTitle").textContent = editSrc ? "Edit repository" : "New repository";
   $("#s_name").value = s.name || ""; $("#s_host").value = s.host || ""; $("#s_share").value = s.share || ""; $("#s_path").value = s.path || "";
   $("#s_user").value = s.username || ""; $("#s_pass").value = ""; $("#s_pass").placeholder = s.has_password ? "Saved (leave empty to keep)" : "";
   $("#s_domain").value = s.domain || ""; $("#s_smbv").value = s.type === "smb" ? s.version : "3.1.1"; $("#s_nfsv").value = s.type === "nfs" ? s.version : "4.2";
@@ -269,7 +301,7 @@ function renderModeUi() {
   $("#f_custom").hidden = $("#p_interval").value !== "custom";
 }
 function openProfile(id) {
-  if (!S.sources.length) { toast("Add a source first."); return; }
+  if (!S.sources.length) { toast("Add a repository first."); return; }
   editProf = id ? S.profiles.find((p) => p.id === id) : null;
   const p = editProf || { mode: "backup", engine: "rsync", src: { path: "/" }, dst: { path: "/" }, interval: "15", custom_minutes: 45, enabled: true, retention: { daily: 7, weekly: 4, monthly: 6 }, conflict: "newer", older_than_days: 90, verify: true, excludes: [] };
   $("#profTitle").textContent = editProf ? "Edit profile" : "New profile";
@@ -281,7 +313,7 @@ function openProfile(id) {
   $("#p_interval").value = p.interval; $("#p_custom").value = p.custom_minutes;
   $("#p_rd").value = p.retention.daily; $("#p_rw").value = p.retention.weekly; $("#p_rm").value = p.retention.monthly;
   $("#p_conflict").value = p.conflict; $("#p_age").value = String(p.older_than_days); $("#p_verify").checked = p.verify;
-  $("#p_ex").value = (p.excludes || []).join(", "); $("#p_enabled").checked = p.enabled;
+  $("#p_ex").value = (p.excludes || []).join(", "); $("#p_enabled").checked = p.enabled; $("#p_notify").checked = p.notify !== false;
   profMode = p.mode; $("#p_engine").innerHTML = `<option value="${p.engine}">${p.engine}</option>`; $("#p_engine").value = p.engine;
   $("#profDel").hidden = !editProf; $("#profMsg").hidden = true;
   renderModeUi(); $("#profDlg").showModal();
@@ -292,7 +324,7 @@ async function saveProfile() {
     interval: $("#p_interval").value, custom_minutes: $("#p_custom").value,
     retention: { daily: $("#p_rd").value, weekly: $("#p_rw").value, monthly: $("#p_rm").value },
     conflict: $("#p_conflict").value, older_than_days: $("#p_age").value, verify: $("#p_verify").checked,
-    excludes: $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean), enabled: $("#p_enabled").checked };
+    excludes: $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean), enabled: $("#p_enabled").checked, notify: $("#p_notify").checked };
   try {
     if (editProf) await api("PUT", "/api/profiles/" + editProf.id, body); else await api("POST", "/api/profiles", body);
     $("#profDlg").close(); refresh();
@@ -342,7 +374,7 @@ async function openList(title, fetcher, onPick) {
   $("#pickDlg").showModal();
   try {
     const r = await fetcher();
-    $("#pickList").innerHTML = r.items.map((i) => `<button class="pickrow" type="button" role="option" data-v="${esc(i)}">${FOLDER_SVG}<span>${esc(i)}</span></button>`).join("");
+    $("#pickList").innerHTML = r.items.length ? r.items.map((i) => { const it = typeof i === "string" ? { v: i, t: i } : i; return `<button class="pickrow" type="button" role="option" data-v="${esc(it.v)}">${FOLDER_SVG}<span>${esc(it.t)}</span></button>`; }).join("") : `<div class="empty">${esc(r.empty || "Nothing found")}</div>`;
     pick.onPick = onPick;
   } catch (e) { $("#pickList").innerHTML = ""; pickError(e.message); }
 }
@@ -389,6 +421,7 @@ document.addEventListener("click", async (e) => {
   const id = t.dataset.id;
   try {
     switch (t.dataset.act) {
+      case "toggle-repo": collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); saveCollapsed(); render(); break;
       case "add-source": openSource(); break;
       case "edit-source": openSource(id); break;
       case "test-source": toast("Testing " + srcName(id) + "…"); { const r = await api("POST", `/api/sources/${id}/test`); toast(srcName(id) + ": " + r.message); } refresh(); break;
@@ -413,6 +446,10 @@ document.addEventListener("change", async (e) => {
     try { await api("POST", `/api/profiles/${t.dataset.id}/enabled`, { enabled: t.checked }); refresh(); } catch (err) { toast(err.message); t.checked = !t.checked; }
   }
 });
+$("#repoAll").addEventListener("click", () => {
+  if (S.sources.some((s) => !collapsed.has(s.id))) S.sources.forEach((s) => collapsed.add(s.id)); else collapsed.clear();
+  saveCollapsed(); render();
+});
 $("#logProfile").addEventListener("change", (e) => { logProfile = e.target.value; renderLogs(); });
 $("#p_interval").addEventListener("change", renderModeUi);
 $("#s_wol").addEventListener("change", () => showSrcType(srcType));
@@ -421,7 +458,7 @@ $("#srcSave").addEventListener("click", saveSource);
 $("#srcTest").addEventListener("click", () => testSourceForm(false));
 $("#srcWake").addEventListener("click", () => testSourceForm(true));
 $("#srcDel").addEventListener("click", async () => {
-  if (!confirm(`Delete source "${editSrc.name}"?`)) return;
+  if (!confirm(`Delete repository "${editSrc.name}"?`)) return;
   try { await api("DELETE", "/api/sources/" + editSrc.id); $("#srcDlg").close(); refresh(); } catch (e) { srcMsg(e.message, false); }
 });
 $("#profSave").addEventListener("click", saveProfile);
@@ -432,12 +469,83 @@ $("#profDel").addEventListener("click", async () => {
 $("#sshKeyBtn").addEventListener("click", async () => {
   try { const k = await api("GET", "/api/ssh-key"); const pre = $("#sshKey"); pre.hidden = false; pre.textContent = k.public_key + "\n\nPrivate key path in the container: " + k.private_key_path; } catch (e) { srcMsg(e.message, false); }
 });
-function applyTheme(t) {
-  document.documentElement.dataset.theme = t; localStorage.setItem("bo-theme", t);
-  $("#themeBtn").textContent = t === "dark" ? "Light theme" : "Dark theme";
+const THEME_NEXT = { system: "light", light: "dark", dark: "system" };
+const THEME_ICON = { system: "monitor", light: "sun", dark: "moon" };
+const THEME_NAME = { system: "Follow the system", light: "Light", dark: "Dark" };
+function paintTheme() {
+  const p = BOTheme.pref(), b = $("#themeBtn");
+  b.innerHTML = svg(THEME_ICON[p]);
+  b.title = `Theme: ${THEME_NAME[p]}. Click for ${THEME_NAME[THEME_NEXT[p]]}.`; b.setAttribute("aria-label", b.title);
 }
-$("#themeBtn").addEventListener("click", () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+$("#themeBtn").addEventListener("click", () => { BOTheme.setPref(THEME_NEXT[BOTheme.pref()]); paintTheme(); });
+$("#settingsBtn").innerHTML = svg("gear");
+
+// ---------- settings ----------
+const EVENTS = [["start", "A job starts"], ["ok", "A job finishes successfully"], ["warn", "A job finishes with warnings"], ["error", "A job fails"],
+  ["stopped", "A job is stopped"], ["woke", "A standby host is woken"], ["poweroff", "A host is powered off"]];
+let accentSel = "green";
+function applyAppearance() {
+  if (!S.settings || $("#setDlg").open) return;
+  const a = S.settings.appearance, key = a.accent + "|" + a.neutral_title;
+  if (lastHtml.appearance !== key) { lastHtml.appearance = key; BOTheme.setAccent(a.accent, a.neutral_title); }
+}
+function paintSwatches() {
+  const hexOf = (a) => BOTheme.hex(a), custom = !BOTheme.PRESETS[accentSel];
+  $("#swatches").innerHTML = Object.entries(BOTheme.PRESETS).map(([k, h]) => `<button class="sw" type="button" data-sw="${k}" style="background:${h}" aria-pressed="${accentSel === k}" title="${k[0].toUpperCase() + k.slice(1)}" aria-label="${k}"></button>`).join("")
+    + `<span class="swc" data-on="${custom}" title="Custom colour"><input type="color" id="st_color" value="${hexOf(custom ? accentSel : "green").toLowerCase()}" aria-label="Custom colour"></span>`;
+}
+function setMsg(id, text, ok) { const m = $(id); m.hidden = !text; m.textContent = text || ""; m.className = "msg " + (ok ? "ok" : "err"); }
+function openSettings() {
+  const c = S.settings; if (!c) return;
+  accentSel = c.appearance.accent; paintSwatches();
+  $("#st_neutral").checked = c.appearance.neutral_title;
+  $("#evGrid").innerHTML = EVENTS.map(([k, t]) => `<label class="chk"><input type="checkbox" data-ev="${k}" ${c.events[k] ? "checked" : ""}> ${t}</label>`).join("");
+  $("#st_dry").checked = c.dry_runs;
+  $("#tg_on").checked = c.telegram.enabled; $("#tg_token").value = ""; $("#tg_token").placeholder = c.telegram.has_token ? "Saved (leave empty to keep)" : "123456:ABC… from @BotFather";
+  $("#tg_chat").value = c.telegram.chat_id;
+  const e = c.email;
+  $("#em_on").checked = e.enabled; $("#em_host").value = e.host; $("#em_port").value = e.port; $("#em_sec").value = e.security;
+  $("#em_user").value = e.user; $("#em_pass").value = ""; $("#em_pass").placeholder = e.has_password ? "Saved (leave empty to keep)" : ""; $("#em_from").value = e.sender; $("#em_to").value = e.to;
+  ["#tgMsg", "#emMsg", "#setMsg"].forEach((m) => setMsg(m, ""));
+  $("#setDlg").showModal();
+}
+const tgBody = () => ({ telegram: { token: $("#tg_token").value, chat_id: $("#tg_chat").value } });
+const emBody = () => ({ email: { host: $("#em_host").value, port: $("#em_port").value, security: $("#em_sec").value, user: $("#em_user").value, password: $("#em_pass").value, sender: $("#em_from").value, to: $("#em_to").value } });
+function settingsBody() {
+  const events = {}; $$("#evGrid [data-ev]").forEach((i) => { events[i.dataset.ev] = i.checked; });
+  return { appearance: { accent: accentSel, neutral_title: $("#st_neutral").checked }, events, dry_runs: $("#st_dry").checked,
+    telegram: { enabled: $("#tg_on").checked, ...tgBody().telegram }, email: { enabled: $("#em_on").checked, ...emBody().email } };
+}
+$("#settingsBtn").addEventListener("click", openSettings);
+$("#swatches").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sw]"); if (!b) return;
+  accentSel = b.dataset.sw; BOTheme.setAccent(accentSel, $("#st_neutral").checked); paintSwatches();
+});
+$("#swatches").addEventListener("input", (e) => {
+  if (e.target.id !== "st_color") return;
+  accentSel = e.target.value.toUpperCase(); BOTheme.setAccent(accentSel, $("#st_neutral").checked);
+  $$("#swatches .sw").forEach((b) => b.setAttribute("aria-pressed", "false")); $(".swc").dataset.on = "true";
+});
+$("#st_neutral").addEventListener("change", () => BOTheme.setAccent(accentSel, $("#st_neutral").checked));
+$("#setDlg").addEventListener("close", () => { delete lastHtml.appearance; if (S.settings) { const a = S.settings.appearance; BOTheme.setAccent(a.accent, a.neutral_title); } });
+$("#setSave").addEventListener("click", async () => {
+  try { S.settings = await api("PUT", "/api/settings", settingsBody()); $("#setDlg").close(); toast("Settings saved."); }
+  catch (e) { setMsg("#setMsg", e.message, false); }
+});
+async function sendTest(channel, body, msgId, btn) {
+  btn.disabled = true; setMsg(msgId, "Sending…", true);
+  try { await api("POST", "/api/settings/test/" + channel, body); setMsg(msgId, "Test message sent. Check " + (channel === "email" ? "your inbox." : "Telegram."), true); }
+  catch (e) { setMsg(msgId, e.message, false); }
+  btn.disabled = false;
+}
+$("#tgTest").addEventListener("click", (e) => sendTest("telegram", tgBody(), "#tgMsg", e.currentTarget));
+$("#emTest").addEventListener("click", (e) => sendTest("email", emBody(), "#emMsg", e.currentTarget));
+$("#tgFind").addEventListener("click", () => openList("Chats that wrote to the bot",
+  async () => { const r = await api("POST", "/api/settings/telegram-chats", { token: $("#tg_token").value }); return { items: r.chats.map((c) => ({ v: c.id, t: `${c.name} (${c.id})` })), empty: "No chats yet. Send any message to your bot in Telegram, then try again." }; },
+  (v) => { $("#tg_chat").value = v; }));
+$("#em_sec").addEventListener("change", () => { const v = $("#em_sec").value; $("#em_port").value = v === "ssl" ? 465 : v === "none" ? 25 : 587; });
+
 $("#p_modes").innerHTML = Object.entries(MODES).map(([k, m]) => `<button class="btn" type="button" data-mode="${k}">${esc(m.label)}</button>`).join("");
-applyTheme(document.documentElement.dataset.theme);
+paintTheme();
 refresh();
 setInterval(refresh, 2000);

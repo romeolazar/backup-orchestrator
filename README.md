@@ -26,6 +26,9 @@ One small Docker container, one page.
 ## Features
 
 * **Sources**: SMB shares, NFS exports (v3, 4.0 to 4.2) and folders on the Docker host. Passwords are stored encrypted.
+* **Real progress**: rsync jobs first scan what will actually be copied, then show an exact percentage, files done, speed and ETA. The activity label follows the job: Backing up, Syncing, Mirroring, Moving, Creating snapshot.
+* **Notifications**: Telegram messages and HTML e-mail summaries (SMTP) when a job starts, finishes, warns, fails or is stopped, and when a standby host is woken or powered off. Choose the events in **Settings**, and opt single profiles out. Tokens and passwords are stored encrypted.
+* **Look**: icon buttons, collapsible repository cards, a theme that follows the system (or light/dark) and a configurable accent colour.
 * **Folder browser**: no typing paths by hand. Browse the Docker host to pick a Local folder, list the shares of an SMB server (or the exports of an NFS server) to pick one, and browse inside any source to choose the From / To folder, with a *New folder* button.
 * **Profiles** with five types, each described in the UI before you pick it:
 

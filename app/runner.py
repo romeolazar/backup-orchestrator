@@ -22,8 +22,23 @@ RS_SIZE = re.compile(r"Total transferred file size:\s*([\d,]+)")
 RS_SKIP = ("Number of", "Total ", "sent ", "total size", "File list", "Literal", "Matched", "Last ", "building file")
 
 
+VERBS = {"backup": "Backing up", "snap": "Creating snapshot", "sync": "Syncing", "mirror": "Mirroring", "move": "Moving"}
+MODE_LABEL = {"backup": "Backup (incremental)", "snap": "Backup with snapshots", "sync": "Sync (one-way)",
+              "mirror": "Two-way mirror", "move": "Move / archive"}
+PRESCAN = os.environ.get("BO_PRESCAN", "1") != "0"
+
+
 class RunError(RuntimeError):
     pass
+
+
+def fmt_eta(sec):
+    sec = int(sec)
+    if sec >= 3600:
+        return f"{sec // 3600} h {sec % 3600 // 60} min"
+    if sec >= 60:
+        return f"{sec // 60} min {sec % 60} s"
+    return f"{sec} s"
 
 
 def human(n):
@@ -53,17 +68,29 @@ class Transfer:
         self.files = 0
         self.deleted = 0
         self.bytes = 0
+        # exact progress (rsync): totals come from a scan before the copy starts
+        self.total_bytes = None
+        self.total_files = None
+        self.done_prev = 0
+        self.cur = 0
+        self.files_done = 0
+        self.bps = 0.0
+        self.samples = deque()
+        self.t0 = None
+        self.open_file = False
+        self.verb = VERBS.get(profile["mode"], "Copying") + (" (dry run)" if dry else "")
 
     def public(self, route):
         p = self.profile
         return {"id": self.id, "profile_id": p["id"], "name": p["name"], "mode": p["mode"], "engine": p["engine"],
                 "route": route, "dry": self.dry, "phase": self.phase, "pct": self.pct, "file": self.file,
-                "speed": self.speed, "eta": self.eta, "done": self.done, "started": self.started}
+                "speed": self.speed, "eta": self.eta, "done": self.done, "started": self.started,
+                "files_done": self.files_done, "total_files": self.total_files, "total_bytes": self.total_bytes}
 
 
 class Runner:
-    def __init__(self, store, mounts, logbuf, db):
-        self.store, self.mounts, self.log, self.db = store, mounts, logbuf, db
+    def __init__(self, store, mounts, logbuf, db, notifier=None):
+        self.store, self.mounts, self.log, self.db, self.notifier = store, mounts, logbuf, db, notifier
         self.active = {}
         self.lock = threading.Lock()
         self.sem = threading.Semaphore(int(os.environ.get("BO_MAX_PARALLEL", "2")))
@@ -128,6 +155,16 @@ class Runner:
                 pass
         return True
 
+    # ---- notifications ---------------------------------------------
+    def _notify(self, kind, tr, status="", summary="", output="", woke=(), off=()):
+        if not self.notifier or not tr.profile.get("notify", True):
+            return
+        self.notifier.notify(kind, {
+            "name": tr.profile["name"], "mode_label": MODE_LABEL.get(tr.profile["mode"], tr.profile["mode"]),
+            "route": self.route(tr.profile), "summary": summary, "status": status, "started": tr.started,
+            "ended": time.time(), "files": tr.files, "bytes": tr.bytes, "deleted": tr.deleted, "dry": tr.dry,
+            "manual": tr.manual, "woke": list(woke), "poweroff": list(off), "output_tail": "\n".join(output.splitlines()[-20:])})
+
     # ---- run -------------------------------------------------------
     def _src(self, sid):
         s = self.store.get("sources", sid)
@@ -148,11 +185,13 @@ class Runner:
                     raise RunError("Stopped while queued")
             got_slot = True
             self.log.info(f"Started{' (dry run)' if tr.dry else ''}{'' if tr.manual else ' by schedule'}: {self.route(p)}", name)
+            self._notify("start", tr)
             src, dst = self._src(p["src"]["source"]), self._src(p["dst"]["source"])
             tr.sources = {src["id"], dst["id"]}
             for s in {src["id"]: src, dst["id"]: dst}.values():
                 if self._ensure_awake(tr, s):
                     woke.append(s)
+                    self._notify("woke", tr, woke=[s["name"]])
             tr.phase = "Mounting"
             mp = {}
             for s in {src["id"]: src, dst["id"]: dst}.values():
@@ -225,6 +264,7 @@ class Runner:
         p = tr.profile
         name = p["name"]
         # power off hosts we woke, unless another running job still needs them
+        off = []
         for s in woke:
             if not s.get("poweroff", {}).get("enabled"):
                 continue
@@ -242,6 +282,7 @@ class Runner:
                 self.log.info(f"{s['name']}: shutdown command sent", name)
                 if power.wait_for(s, 180, up=False):
                     self.log.info(f"{s['name']}: powered off", name)
+                    off.append(s["name"])
                 else:
                     self.log.warn(f"{s['name']}: still reachable 3 minutes after shutdown", name)
             except Exception as e:  # noqa: BLE001
@@ -261,9 +302,13 @@ class Runner:
         self.db.add(p["id"], name, tr.started, status, tr.dry, tr.manual, summary, output)
         with self.lock:
             self.active.pop(tr.id, None)
+        kind = {"ok": "ok", "warn": "warn", "stopped": "stopped"}.get(status, "error")
+        self._notify(kind, tr, status, summary, output, woke=[s["name"] for s in woke], off=off)
+        if off:
+            self._notify("poweroff", tr, off=off)
 
     # ---- engines ---------------------------------------------------
-    RS_BASE = ["rsync", "-rltD", "--modify-window=2", "--info=name1,progress2,stats2", "--no-inc-recursive"]
+    RS_BASE = ["rsync", "-rltD", "--modify-window=2", "--no-inc-recursive"]
 
     def _execute(self, tr, src_dir, dst_dir):
         p, dry = tr.profile, tr.dry
@@ -271,9 +316,7 @@ class Runner:
         s = src_dir.rstrip("/") + "/"
         d = dst_dir.rstrip("/") + "/"
         ex = p.get("excludes", [])
-        tr.phase = "Copying" if mode != "move" else "Moving"
-        if dry:
-            tr.phase += " (dry run)"
+        tr.phase = tr.verb
 
         if mode == "snap":
             return self._snap(tr, s, dst_dir, ex)
@@ -295,6 +338,8 @@ class Runner:
                 if p.get("verify"):
                     argv.append("--checksum")
             argv += [s, d]
+            rc, out = self._rsync(tr, argv)
+            return self._result(tr, engine, rc, out)
         else:
             if mode == "mirror":
                 conflict = {"newer": "newer", "a": "path1", "b": "path2"}[p["conflict"]]
@@ -315,6 +360,32 @@ class Runner:
         rc, out = self._exec(tr, argv)
         return self._result(tr, engine, rc, out)
 
+    def _rsync(self, tr, argv):
+        """Run rsync with exact progress. A dry-run scan first finds how much really has to be copied."""
+        if PRESCAN and not tr.dry:
+            tr.phase = "Scanning for changes"
+            files = nbytes = 0
+
+            def count(line):
+                nonlocal files, nbytes
+                parts = line.split("|", 2)
+                if len(parts) == 3 and len(parts[0]) >= 2 and parts[0][0] in "<>" and parts[0][1] == "f":
+                    files += 1
+                    try:
+                        nbytes += int(parts[1])
+                    except ValueError:
+                        pass
+
+            scan = [argv[0], "--dry-run", "--out-format=%i|%l|%n"] + argv[1:]
+            rc, _ = self._exec(tr, scan, on_line=count)
+            if tr.stopped:
+                return rc, ""
+            if rc in (0, 23, 24):
+                tr.total_files, tr.total_bytes = files, nbytes
+                self.log.info(f"Scan: {files} file(s), {human(nbytes)} to transfer", tr.profile["name"])
+            tr.phase = tr.verb
+        return self._exec(tr, [argv[0], "--info=name1,progress1,stats2"] + argv[1:])
+
     def _snap(self, tr, src_slash, dst_root, ex):
         p, dry = tr.profile, tr.dry
         existing = retention.list_snapshots(dst_root)
@@ -329,7 +400,7 @@ class Runner:
         if dry:
             argv.append("--dry-run")
         argv += [src_slash, part + "/"]
-        rc, out = self._exec(tr, argv)
+        rc, out = self._rsync(tr, argv)
         status, summary, output = self._result(tr, "rsync", rc, out)
         if status in ("ok", "warn") and not dry:
             os.rename(part, os.path.join(dst_root, name))
@@ -358,8 +429,10 @@ class Runner:
                     pass
         return out
 
-    def _exec(self, tr, argv):
-        self.log.info("Running: " + " ".join(argv[:2]) + " ...", tr.profile["name"])
+    def _exec(self, tr, argv, on_line=None):
+        if on_line is None:
+            self.log.info("Running: " + " ".join(argv[:2]) + " ...", tr.profile["name"])
+        feed = on_line or (lambda ln: self._parse(tr, ln))
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env,
                                 start_new_session=True)
         tr.proc = proc
@@ -376,19 +449,23 @@ class Runner:
             for line in parts:
                 if line.strip():
                     tail.append(line)
-                    self._parse(tr, line)
+                    feed(line)
         if buf.strip():
             tail.append(buf)
-            self._parse(tr, buf)
+            feed(buf)
         rc = proc.wait()
         return rc, "\n".join(tail)
 
     def _parse(self, tr, line):
         m = RSYNC_PROG.match(line)
         if m:
-            tr.bytes = int(m.group(1).replace(",", ""))
-            tr.done = human(tr.bytes)
-            tr.pct, tr.speed, tr.eta = int(m.group(2)), m.group(3), m.group(4)
+            if tr.total_bytes is not None:  # exact mode: per-file counters, totals from the scan
+                tr.cur = int(m.group(1).replace(",", ""))
+                self._progress(tr)
+            else:
+                tr.bytes = int(m.group(1).replace(",", ""))
+                tr.done = human(tr.bytes)
+                tr.pct, tr.speed, tr.eta = int(m.group(2)), m.group(3), m.group(4)
             return
         m = RCLONE_PROG.search(line)
         if m:
@@ -414,8 +491,33 @@ class Runner:
         if line.startswith("deleting "):
             tr.deleted += 1
             tr.file = line
-        elif tr.profile["engine"] == "rsync" and not line.startswith(RS_SKIP) and ": " not in line[:3]:
+        elif tr.profile["engine"] == "rsync" and not line.startswith(RS_SKIP + ("sending ",)):
             tr.file = line.strip()
+            if tr.total_bytes is not None:  # a new file starts: the previous one is complete
+                tr.done_prev += tr.cur
+                tr.cur = 0
+                if tr.open_file:
+                    tr.files_done += 1
+                tr.open_file = not line.endswith("/")
+                self._progress(tr)
+
+    def _progress(self, tr):
+        done = tr.done_prev + tr.cur
+        now = time.time()
+        if tr.t0 is None:
+            tr.t0 = now
+        tr.samples.append((now, done))
+        while len(tr.samples) > 1 and now - tr.samples[0][0] > 10:
+            tr.samples.popleft()
+        t0, d0 = tr.samples[0]
+        if now - t0 >= 1:
+            tr.bps = max(0.0, (done - d0) / (now - t0))
+        tr.speed = human(tr.bps) + "/s" if tr.bps > 1 else ""
+        total = tr.total_bytes or 0
+        tr.done = f"{human(done)} of {human(total)}" if total else human(done)
+        if total:
+            tr.pct = min(99, int(done * 100 / total))
+            tr.eta = fmt_eta(max(0, total - done) / tr.bps) if tr.bps > 1 and now - tr.t0 >= 3 else ""
 
     def _result(self, tr, engine, rc, out):
         if tr.stopped:
@@ -427,6 +529,7 @@ class Runner:
             parts.append(f"{tr.deleted} deleted")
         summary = ", ".join(parts) + (" (dry run, nothing changed)" if tr.dry else "")
         if rc == 0:
+            tr.pct = 100
             return "ok", summary, out
         if engine == "rsync" and rc in (23, 24):
             why = "some files vanished during the run" if rc == 24 else "some files could not be transferred"
