@@ -12,11 +12,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, power
+from . import __version__, browse, power
 from .logbuf import LogBuf
-from .mounts import Mounts
+from .mounts import MountError, Mounts
 from .runner import Runner, Scheduler
 from .store import DATA, RunDB, Store
+from . import validate
 from .validate import SEMANTIC, ValidationError, clean_profile, clean_source, interval_minutes
 
 store = Store()
@@ -25,6 +26,7 @@ db = RunDB()
 mounts = Mounts(store)
 runner = Runner(store, mounts, logbuf, db)
 scheduler = Scheduler(store, runner, logbuf)
+browser = browse.Browser(mounts)
 reach = {}  # source id -> bool, refreshed in the background (never wakes anything)
 
 
@@ -44,6 +46,7 @@ def monitor_loop():
 async def lifespan(_app):
     scheduler.start()
     threading.Thread(target=monitor_loop, daemon=True, name="monitor").start()
+    threading.Thread(target=browser.loop, daemon=True, name="browse-reaper").start()
     logbuf.info(f"Backup Orchestrator {__version__} started")
     yield
 
@@ -148,6 +151,7 @@ def update_source(sid: str, body: dict):
         s = clean_source(body, store.secrets, old)
     except ValidationError as e:
         bad(str(e))
+    browser.drop(sid)
     store.put("sources", s)
     reach.pop(sid, None)
     return public_source(s)
@@ -158,6 +162,7 @@ def delete_source(sid: str):
     users = [p["name"] for p in store.all("profiles") if sid in (p["src"]["source"], p["dst"]["source"])]
     if users:
         bad("Used by profile(s): " + ", ".join(users), 409)
+    browser.drop(sid)
     store.delete("sources", sid)
     return {"ok": True}
 
@@ -180,6 +185,72 @@ def test_unsaved_source(body: dict, wake: bool = False):
         bad(str(e))
     s["id"] = "test-" + s["id"]
     return runner.test_source(s, wake)
+
+
+# ---- folder browsing ---------------------------------------------------
+def _browse_call(fn):
+    try:
+        return fn()
+    except FileNotFoundError:
+        bad("Folder not found", 404)
+    except PermissionError:
+        bad("Permission denied", 403)
+    except ValidationError as e:
+        bad(str(e))
+    except MountError as e:
+        bad(f"Mount failed: {e}", 502)
+    except RuntimeError as e:
+        bad(str(e), 502)
+
+
+def _source_root(sid):
+    s = store.get("sources", sid)
+    if not s:
+        bad("Source not found", 404)
+    if s["type"] == "local":
+        return s["path"]
+    if not power.reachable(s):
+        hint = " It is in standby: wake it first (edit the source, 'Wake and test')." if s.get("wol", {}).get("enabled") else ""
+        bad(f"{s['name']} is not reachable.{hint}", 409)
+    return _browse_call(lambda: browser.mountpoint(s))
+
+
+@app.get("/api/browse/local")
+def browse_local(path: str = "/"):
+    """Browse folders inside the container (for choosing a Local source path)."""
+    return _browse_call(lambda: browse.list_dirs("/", path))
+
+
+@app.get("/api/sources/{sid}/browse")
+def browse_source(sid: str, path: str = "/"):
+    root = _source_root(sid)
+    return _browse_call(lambda: browse.list_dirs(root, path))
+
+
+@app.post("/api/sources/{sid}/mkdir")
+def mkdir_source(sid: str, body: dict):
+    root = _source_root(sid)
+    new = _browse_call(lambda: browse.make_dir(root, body.get("path", "/"), body.get("name")))
+    return {"path": new}
+
+
+@app.post("/api/discover")
+def discover(body: dict):
+    """List SMB shares or NFS exports of a host (before the source is saved)."""
+    host = str(body.get("host") or "").strip()
+    if not host or not validate.HOST_RE.match(host):
+        bad("Enter the host first")
+    if body.get("type") == "smb":
+        pw = body.get("password") or ""
+        if not pw and body.get("id"):
+            old = store.get("sources", body["id"])
+            pw = store.secrets.dec(old.get("password_enc")) if old else ""
+        items = _browse_call(lambda: browse.discover_smb(host, str(body.get("username") or ""), pw))
+    elif body.get("type") == "nfs":
+        items = _browse_call(lambda: browse.discover_nfs(host))
+    else:
+        bad("Only SMB and NFS can be discovered")
+    return {"items": items}
 
 
 # ---- profiles --------------------------------------------------------

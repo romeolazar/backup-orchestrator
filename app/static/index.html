@@ -64,8 +64,8 @@
   <div class="fields">
     <div><label class="l" for="s_name">Name</label><input type="text" id="s_name" placeholder="NAS-B"></div>
     <div data-for="smb nfs"><label class="l" for="s_host">Host / IP</label><input type="text" id="s_host" class="mono" placeholder="10.0.10.12"></div>
-    <div data-for="smb nfs"><label class="l" for="s_share" id="s_share_l">Share name</label><input type="text" id="s_share" class="mono"></div>
-    <div data-for="local" class="wide"><label class="l" for="s_path">Path inside the container</label><input type="text" id="s_path" class="mono" placeholder="/host/usb-backup"></div>
+    <div data-for="smb nfs"><label class="l" for="s_share" id="s_share_l">Share name</label><div class="inrow"><input type="text" id="s_share" class="mono"><button class="btn" type="button" id="shareBrowse">Browse…</button></div></div>
+    <div data-for="local" class="wide"><label class="l" for="s_path">Path inside the container</label><div class="inrow"><input type="text" id="s_path" class="mono" placeholder="/host/usb-backup"><button class="btn" type="button" id="pathBrowse">Browse…</button></div></div>
   </div>
   <div class="fields" data-for="smb">
     <div><label class="l" for="s_user">Username</label><input type="text" id="s_user" autocomplete="off"></div>
@@ -109,9 +109,9 @@
   <div class="desc" id="modeDesc"></div>
   <div class="fields">
     <div><label class="l" for="p_src" id="p_src_l">From</label><select id="p_src"></select>
-      <input type="text" id="p_srcpath" class="mono" aria-label="Source folder" style="margin-top:10px" value="/"></div>
+      <div class="inrow" style="margin-top:10px"><input type="text" id="p_srcpath" class="mono" aria-label="Source folder" value="/"><button class="btn" type="button" data-browse="src">Browse…</button></div></div>
     <div><label class="l" for="p_dst" id="p_dst_l">To</label><select id="p_dst"></select>
-      <input type="text" id="p_dstpath" class="mono" aria-label="Destination folder" style="margin-top:10px" value="/"></div>
+      <div class="inrow" style="margin-top:10px"><input type="text" id="p_dstpath" class="mono" aria-label="Destination folder" value="/"><button class="btn" type="button" data-browse="dst">Browse…</button></div></div>
   </div>
   <div class="fields">
     <div><label class="l" for="p_engine">Engine</label><select id="p_engine"></select></div>
@@ -141,6 +141,18 @@
     <div class="row" style="margin-left:auto"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="profSave">Save profile</button></div>
   </div>
 </form></dialog>
+
+<!-- FOLDER / SHARE PICKER -->
+<dialog id="pickDlg"><div class="dlg">
+  <h3 id="pickTitle">Choose a folder</h3>
+  <div class="mono crumb" id="pickPath"></div>
+  <div id="pickMsg" class="msg err" hidden></div>
+  <div id="pickList" class="picklist" role="listbox" aria-label="Folders"></div>
+  <div class="row" style="justify-content:space-between">
+    <button class="btn" type="button" id="pickNew">New folder</button>
+    <div class="row"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="pickOk">Select this folder</button></div>
+  </div>
+</div></dialog>
 
 <!-- RUN OUTPUT DIALOG -->
 <dialog id="outDlg"><div class="dlg">

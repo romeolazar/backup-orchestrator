@@ -80,3 +80,10 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 pre{margin:0;white-space:pre-wrap;word-break:break-all;background:var(--logbg);color:#E6EAF0;padding:14px;border-radius:8px;max-height:50vh;overflow:auto;font-size:12px}
 #toast{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:20}
 #toast div{background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;max-width:420px}
+.inrow{display:flex;gap:8px}.inrow input{flex:1;min-width:0}.inrow .btn{flex:none}
+.crumb{background:var(--logbg);color:#E6EAF0;padding:10px 14px;border-radius:8px;word-break:break-all}
+.picklist{border:1px solid var(--bd);border-radius:10px;max-height:46vh;min-height:120px;overflow:auto;background:var(--inp)}
+.pickrow{display:flex;gap:10px;align-items:center;width:100%;min-height:44px;padding:0 14px;border:0;border-bottom:1px solid var(--bd2);background:none;color:var(--ink);font:500 14px Inter,system-ui,sans-serif;text-align:left;cursor:pointer}
+.pickrow:last-child{border-bottom:0}.pickrow:hover{background:var(--hov)}
+.pickrow svg{flex:none;color:var(--acc)}
+.pickrow.up{color:var(--mute)}

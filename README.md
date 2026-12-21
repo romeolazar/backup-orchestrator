@@ -16,15 +16,17 @@ One small Docker container, one page.
 
 ![Backup Orchestrator, light theme](docs/screenshot-light.png)
 
-<details><summary>Dark theme and the profile editor</summary>
+<details><summary>Dark theme, folder browser and the profile editor</summary>
 
 ![Dark theme](docs/screenshot-dark.png)
+![Folder browser](docs/screenshot-browse.png)
 ![Profile editor](docs/screenshot-profile.png)
 </details>
 
 ## Features
 
 * **Sources**: SMB shares, NFS exports (v3, 4.0 to 4.2) and folders on the Docker host. Passwords are stored encrypted.
+* **Folder browser**: no typing paths by hand. Browse the Docker host to pick a Local folder, list the shares of an SMB server (or the exports of an NFS server) to pick one, and browse inside any source to choose the From / To folder, with a *New folder* button.
 * **Profiles** with five types, each described in the UI before you pick it:
 
 | Type | What happens | Engine |
@@ -90,7 +92,7 @@ Images are published for `linux/amd64` and `linux/arm64`.
 
 1. **+ Add Source** for each NAS: choose SMB, NFS or Local, then **Test connection**.
 2. For a standby NAS turn on *Wake-on-LAN*, enter its MAC and broadcast address, and optionally *Power off after the job*.
-3. **+ New profile**: pick a type (read its description), pick From and To, choose the engine and how often to transfer.
+3. **+ New profile**: pick a type (read its description), pick From and To (use *Browse…* to choose the folders), choose the engine and how often to transfer.
 4. Run **Dry run** first, read the output (click the *Last run* badge), then **Run now**.
 
 ### Powering off a NAS over SSH
@@ -113,6 +115,7 @@ The app does not call any UGOS API, so it works the same on other NAS brands and
 | Symptom | Fix |
 |---|---|
 | `Unable to apply new capability set` when mounting SMB | Add `--cap-add DAC_READ_SEARCH` besides `SYS_ADMIN`. |
+| *Browse* shows no NFS exports | NFSv4-only servers often do not allow listing exports. Type the path (for NFSv4 usually `/` or the export name). |
 | NFSv3 mount hangs or fails | Add `nolock` to *Mount options*, or use NFS 4.x. |
 | Snapshots copy everything every time | The destination does not support hard links (some SMB servers). Use a local disk, NFS, or SMB on Samba/ext4/btrfs. |
 | NAS does not wake up | Check Wake-on-LAN in its firmware, the MAC, and that the broadcast address matches your subnet (for example `192.168.1.255`). Docker Desktop on Mac/Windows cannot send broadcasts to the LAN. |

@@ -306,6 +306,79 @@ async function showOutput(id) {
   $("#outDlg").showModal();
 }
 
+// ---------- folder / share picker ----------
+const FOLDER_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+let pick = null;
+const joinPath = (a, b) => (a === "/" ? "" : a) + "/" + b;
+function pickError(msg) { const m = $("#pickMsg"); m.hidden = !msg; m.textContent = msg || ""; }
+async function pickLoad(path) {
+  pickError("");
+  $("#pickList").innerHTML = '<div class="empty">Loading…</div>';
+  try {
+    const r = await pick.load(path);
+    pick.path = r.path;
+    $("#pickPath").textContent = (pick.prefix || "") + r.path;
+    const up = r.parent != null ? `<button class="pickrow up" type="button" data-p="${esc(r.parent)}">${FOLDER_SVG}<span>.. (up)</span></button>` : "";
+    const rows = r.dirs.map((d) => `<button class="pickrow" type="button" role="option" data-p="${esc(joinPath(r.path, d))}">${FOLDER_SVG}<span>${esc(d)}</span></button>`).join("");
+    $("#pickList").innerHTML = up + rows + (!r.dirs.length ? '<div class="empty">No sub-folders here</div>' : "") + (r.truncated ? '<div class="empty">List truncated</div>' : "");
+  } catch (e) {
+    $("#pickList").innerHTML = "";
+    pickError(e.message);
+  }
+}
+function openPicker(opts) {
+  pick = opts; pick.path = "/";
+  $("#pickTitle").textContent = opts.title;
+  $("#pickNew").hidden = !opts.mkdir;
+  $("#pickOk").hidden = false; $("#pickOk").textContent = "Select this folder";
+  $("#pickDlg").showModal();
+  pickLoad(opts.start || "/");
+}
+async function openList(title, fetcher, onPick) {
+  pick = { list: true };
+  $("#pickTitle").textContent = title; $("#pickPath").textContent = "Detected on the host";
+  $("#pickNew").hidden = true; $("#pickOk").hidden = true; pickError("");
+  $("#pickList").innerHTML = '<div class="empty">Looking…</div>';
+  $("#pickDlg").showModal();
+  try {
+    const r = await fetcher();
+    $("#pickList").innerHTML = r.items.map((i) => `<button class="pickrow" type="button" role="option" data-v="${esc(i)}">${FOLDER_SVG}<span>${esc(i)}</span></button>`).join("");
+    pick.onPick = onPick;
+  } catch (e) { $("#pickList").innerHTML = ""; pickError(e.message); }
+}
+$("#pickList").addEventListener("click", (e) => {
+  const b = e.target.closest(".pickrow");
+  if (!b) return;
+  if (pick.list) { pick.onPick(b.dataset.v); $("#pickDlg").close(); } else pickLoad(b.dataset.p);
+});
+$("#pickOk").addEventListener("click", () => { pick.onSelect(pick.path); $("#pickDlg").close(); });
+$("#pickNew").addEventListener("click", async () => {
+  const name = prompt("New folder name");
+  if (!name) return;
+  try { const r = await pick.mkdir(pick.path, name); pickLoad(r.path); } catch (e) { pickError(e.message); }
+});
+$("#pathBrowse").addEventListener("click", () => openPicker({
+  title: "Choose a folder on the Docker host", prefix: "", start: $("#s_path").value.trim() || "/",
+  load: (p) => api("GET", "/api/browse/local?path=" + encodeURIComponent(p)),
+  onSelect: (p) => { $("#s_path").value = p; if (!$("#s_name").value) $("#s_name").value = p.split("/").pop() || "Local"; },
+}));
+$("#shareBrowse").addEventListener("click", () => {
+  const body = { type: srcType, host: $("#s_host").value.trim(), username: $("#s_user").value, password: $("#s_pass").value, id: editSrc && editSrc.id };
+  openList(srcType === "nfs" ? "NFS exports on " + (body.host || "…") : "SMB shares on " + (body.host || "…"),
+    () => api("POST", "/api/discover", body), (v) => { $("#s_share").value = v; });
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-browse]");
+  if (!b) return;
+  const side = b.dataset.browse, sid = $(side === "src" ? "#p_src" : "#p_dst").value, input = $(side === "src" ? "#p_srcpath" : "#p_dstpath");
+  openPicker({
+    title: `Choose a folder on ${srcName(sid)}`, prefix: srcName(sid) + ":", start: input.value.trim() || "/",
+    load: (p) => api("GET", `/api/sources/${sid}/browse?path=` + encodeURIComponent(p)),
+    mkdir: (p, name) => api("POST", `/api/sources/${sid}/mkdir`, { path: p, name }),
+    onSelect: (p) => { input.value = p; },
+  });
+});
+
 // ---------- events ----------
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-act],[data-close],[data-type],[data-mode]");
