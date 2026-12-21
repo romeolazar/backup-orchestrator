@@ -10,7 +10,7 @@ import time
 import uuid
 from collections import deque
 
-from . import __version__, archive, power, retention, schedule
+from . import __version__, archive, commands, power, retention, schedule
 from .mounts import MountError
 from .validate import DESTRUCTIVE, SEMANTIC, interval_minutes
 
@@ -349,7 +349,7 @@ class Runner:
             self._notify("poweroff", tr, off=off)
 
     # ---- engines ---------------------------------------------------
-    RS_BASE = ["rsync", "-rltD", "--modify-window=2", "--no-inc-recursive"]
+    RS_BASE = commands.RS_BASE
 
     def _execute(self, tr, src_dir, dst_dir):
         p, dry = tr.profile, tr.dry
@@ -365,11 +365,7 @@ class Runner:
             return self._archive(tr, src_dir, dst_dir, ex)
 
         if engine == "rsync":
-            argv = list(self.RS_BASE) + [f"--exclude={x}" for x in ex]
-            if dry:
-                argv.append("--dry-run")
-            if mode == "sync":
-                argv.append("--delete")
+            lst = None
             if mode == "move":
                 files = self._old_files(src_dir, int(p["older_than_days"]), ex)
                 if not files:
@@ -377,29 +373,13 @@ class Runner:
                 lst = os.path.join(self.store.dir, f"move-{tr.id}.lst")
                 with open(lst, "w", encoding="utf-8", errors="surrogateescape") as f:
                     f.write("\n".join(files) + "\n")
-                argv += [f"--files-from={lst}", "--remove-source-files"]
-                if p.get("verify"):
-                    argv.append("--checksum")
-            argv += [s, d]
+            argv = commands.rsync_argv(p, s, d, dry, lst)
+            self.log.info("Command: " + commands.join(argv), p["name"])
             rc, out = self._rsync(tr, argv)
             return self._result(tr, engine, rc, out)
         else:
-            if mode == "mirror":
-                conflict = {"newer": "newer", "a": "path1", "b": "path2"}[p["conflict"]]
-                argv = ["rclone", "bisync", s, d, "--conflict-resolve", conflict, "--conflict-loser", "num",
-                        "--max-delete", "50", "--resilient", "--recover", "--create-empty-src-dirs"]
-                if not p.get("runtime", {}).get("bisync_init"):
-                    argv.append("--resync")
-            elif mode == "move":
-                argv = ["rclone", "move", s, d, "--min-age", f"{int(p['older_than_days'])}d"]
-                if p.get("verify"):
-                    argv.append("--checksum")
-            else:
-                argv = ["rclone", "sync" if mode == "sync" else "copy", s, d]
-            argv += ["-v", "--stats", "2s", "--stats-one-line", "--stats-log-level", "NOTICE"]
-            argv += [x for e in ex for x in ("--exclude", e)]
-            if dry:
-                argv.append("--dry-run")
+            argv = commands.rclone_argv(p, s, d, dry)
+            self.log.info("Command: " + commands.join(argv), p["name"])
         rc, out = self._exec(tr, argv)
         return self._result(tr, engine, rc, out)
 
@@ -496,12 +476,8 @@ class Runner:
         for old in [n for n in os.listdir(dst_root) if n.startswith(".partial-")]:
             if not dry:  # a crashed run left this behind; start clean
                 shutil.rmtree(os.path.join(dst_root, old), ignore_errors=True)
-        argv = list(self.RS_BASE) + [f"--exclude={x}" for x in ex]
-        if existing:
-            argv.append(f"--link-dest={os.path.join(dst_root, existing[-1])}")
-        if dry:
-            argv.append("--dry-run")
-        argv += [src_slash, part + "/"]
+        argv = commands.snap_argv(p, src_slash, part + "/", os.path.join(dst_root, existing[-1]) if existing else None, dry)
+        self.log.info("Command: " + commands.join(argv), p["name"])
         rc, out = self._rsync(tr, argv)
         status, summary, output = self._result(tr, "rsync", rc, out)
         if status in ("ok", "warn") and not dry:

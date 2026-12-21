@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, browse, power, schedule, sshkey
+from . import __version__, browse, commands, power, schedule, sshkey
 from .notify import Notifier
 from .logbuf import LogBuf
 from .mounts import MountError, Mounts
@@ -292,6 +292,17 @@ def schedule_preview(body: dict):
             break
         runs.append(time.strftime("%a %d %b %Y, %H:%M", time.localtime(t)))
     return {"text": schedule.describe(sc), "runs": runs, "timezone": time.strftime("%Z") or "UTC"}
+
+
+@app.post("/api/profiles/preview-command")
+def preview_command(body: dict):
+    ids = {s["id"] for s in store.all("sources")}
+    try:
+        p = clean_profile({**body, "name": (body.get("name") or "profile")}, ids)
+    except ValidationError as e:
+        return {"error": str(e)}
+    src, dst = store.get("sources", p["src"]["source"]), store.get("sources", p["dst"]["source"])
+    return commands.preview(p, src["name"], dst["name"])
 
 
 @app.post("/api/profiles")

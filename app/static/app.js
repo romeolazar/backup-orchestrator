@@ -305,6 +305,14 @@ const PROFILE_ICONS = [
   ["doc", /doc|document|office|pdf|paper|invoice|finance|accounting|\bwork\b|\bscans?\b/],
   ["zip", /backup|archive|offline|snapshot|\bzip\b|tar\b|vault|cold/],
 ];
+// Files and folders nobody wants in a backup: NAS recycle bins, macOS and Windows system files.
+const COMMON_EXCLUDES = ["#recycle", "@eaDir", "#snapshot", ".DS_Store", "._*", ".AppleDouble", ".Spotlight-V100", ".fseventsd", ".TemporaryItems", ".Trashes", ".Trash-*",
+  "Thumbs.db", "ehthumbs.db", "desktop.ini", "$RECYCLE.BIN", "System Volume Information"];
+function addCommonExcludes() {
+  const cur = $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean);
+  const have = new Set(cur);
+  $("#p_ex").value = cur.concat(COMMON_EXCLUDES.filter((x) => !have.has(x))).join(", ");
+}
 function profileIcon(name) {
   const n = String(name || "").toLowerCase();
   const hit = PROFILE_ICONS.find(([, re]) => re.test(n));
@@ -467,7 +475,7 @@ function previewSched() {
 function openProfile(id) {
   if (!S.sources.length) { toast("Add a repository first."); return; }
   editProf = id ? S.profiles.find((p) => p.id === id) : null;
-  const p = editProf || { mode: "backup", engine: "rsync", src: { path: "/" }, dst: { path: "/" }, interval: "custom", custom_minutes: 15, schedule: null, enabled: true, retention: { daily: 7, weekly: 4, monthly: 6 }, conflict: "newer", older_than_days: 90, verify: true, excludes: [] };
+  const p = editProf || { mode: "backup", engine: "rsync", src: { path: "/" }, dst: { path: "/" }, interval: "custom", custom_minutes: 15, schedule: null, enabled: true, retention: { daily: 7, weekly: 4, monthly: 6 }, conflict: "newer", older_than_days: 90, verify: true, excludes: COMMON_EXCLUDES.slice() };
   $("#profTitle").textContent = editProf ? "Edit profile" : "New profile";
   const opts = S.sources.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
   $("#p_src").innerHTML = opts; $("#p_dst").innerHTML = opts;
@@ -486,16 +494,37 @@ function openProfile(id) {
   $("#p_ex").value = (p.excludes || []).join(", "); $("#p_enabled").checked = p.enabled; $("#p_notify").checked = p.notify !== false;
   profMode = p.mode; $("#p_engine").innerHTML = `<option value="${p.engine}">${p.engine}</option>`; $("#p_engine").value = p.engine;
   $("#profDel").hidden = !editProf; $("#profMsg").hidden = true;
-  renderModeUi(); $("#profDlg").showModal();
+  renderModeUi(); $("#profDlg").showModal(); refreshCommand();
 }
-async function saveProfile() {
-  const body = { name: $("#p_name").value, mode: profMode, engine: $("#p_engine").value,
+function profileBody() {
+  return { name: $("#p_name").value, mode: profMode, engine: $("#p_engine").value,
     src: { source: $("#p_src").value, path: $("#p_srcpath").value }, dst: { source: $("#p_dst").value, path: $("#p_dstpath").value },
     interval: $("#p_interval").value, custom_minutes: $("#p_custom").value, schedule: $("#p_interval").value === "schedule" ? schedBody() : null,
     retention: { daily: $("#p_rd").value, weekly: $("#p_rw").value, monthly: $("#p_rm").value },
     conflict: $("#p_conflict").value, older_than_days: $("#p_age").value, verify: $("#p_verify").checked,
     excludes: $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean), enabled: $("#p_enabled").checked, notify: $("#p_notify").checked,
     keep: $("#p_keep").value, skip_unchanged: $("#p_skipun").checked };
+}
+let cmdTimer = 0, cmdSeq = 0;
+function refreshCommand() {
+  clearTimeout(cmdTimer);
+  cmdTimer = setTimeout(async () => {
+    const seq = ++cmdSeq;
+    try {
+      const r = await api("POST", "/api/profiles/preview-command", profileBody());
+      if (seq !== cmdSeq) return;
+      $("#cmdText").textContent = r.error ? "" : (r.command || "(no external command)");
+      $("#cmdNotes").textContent = r.error ? r.error : (r.notes || []).join(" ");
+      $("#cmdCopy").hidden = !!r.error || !r.command;
+    } catch (e) { $("#cmdNotes").textContent = e.message; }
+  }, 250);
+}
+$("#profDlg").addEventListener("input", refreshCommand);
+$("#profDlg").addEventListener("change", refreshCommand);
+$("#profDlg").addEventListener("click", (e) => { if (e.target.closest("[data-mode],#p_exAdd,.chip")) setTimeout(refreshCommand, 0); });
+$("#cmdCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#cmdText").textContent); toast("Command copied"); } catch { toast("Select the command and copy it"); } });
+async function saveProfile() {
+  const body = profileBody();
   try {
     if (editProf) await api("PUT", "/api/profiles/" + editProf.id, body); else await api("POST", "/api/profiles", body);
     $("#profDlg").close(); refresh();
@@ -591,6 +620,7 @@ function infoHtml(k) {
     repos: "Repositories are the places your data lives: SMB shares, NFS exports and folders on the Docker host. Profiles copy data between them.",
     profiles: "A profile says what to copy from one repository to another, with which method, and when it runs.",
     history: "Every run is recorded here, scheduled or manual. Click the file icon to read the full output of a run.",
+    command: "The exact command the app runs for this profile, built from what you have set above. Repository names stand in for the real mount paths. A dry run runs the same command with --dry-run added, which changes nothing. Changing the type, folders, excludes or options updates it right away. Copy it if you want to read it or try it yourself.",
     poweroff: "Waking and powering off are separate. If the host is already running, the job simply uses it. When this switch is on, the host is shut down after the job in every case, also when it was already running, unless another running job still needs it. A host that is already off is skipped.",
     when: `Every x minutes repeats a fixed time after the previous run. A schedule starts at fixed days and times in the server time zone (${S.timezone || "UTC"}). If the container was off at that time, the run starts once when it is back.`,
   }[k] || "";
@@ -683,6 +713,7 @@ document.addEventListener("change", async (e) => {
 $("#repoQ").addEventListener("input", (e) => { repoFilter.q = e.target.value; render(); });
 $("#logProfile").addEventListener("change", (e) => { logProfile = e.target.value; renderLogs(); });
 $("#s_wol").addEventListener("change", () => showSrcType(srcType));
+$("#p_exAdd").addEventListener("click", addCommonExcludes);
 $("#s_po").addEventListener("change", () => showSrcType(srcType));
 $("#srcSave").addEventListener("click", saveSource);
 $("#srcTest").addEventListener("click", () => testSourceForm(false));

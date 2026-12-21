@@ -175,3 +175,22 @@ def test_run_count(tmp_path):
     for i in range(3):
         db.add("p1" if i < 2 else "p2", "n", time.time(), "ok", False, True, "s", "o")
     assert db.count() == 3 and db.count("p1") == 2
+
+
+def test_command_preview_matches_modes():
+    from app import commands
+    base = {"name": "m", "engine": "rsync", "src": {"path": "/Music"}, "dst": {"path": "/media/music"},
+            "excludes": ["#recycle", "._*"], "older_than_days": 90, "verify": True, "conflict": "newer"}
+    r = commands.preview({**base, "mode": "backup"}, "UGO", "NUC")["command"]
+    assert "UGO:/Music/" in r and "NUC:/media/music/" in r and "--delete" not in r and "--dry-run" not in r
+    assert "'--exclude=#recycle'" in r
+    s = commands.preview({**base, "mode": "sync"}, "UGO", "NUC")
+    assert "--delete" in s["command"] and any("--delete" in n for n in s["notes"])
+    assert "--link-dest" in commands.preview({**base, "mode": "snap"}, "UGO", "NUC")["command"]
+    mv = commands.preview({**base, "mode": "move"}, "UGO", "NUC")["command"]
+    assert "--remove-source-files" in mv and "--checksum" in mv
+    mi = commands.preview({**base, "mode": "mirror", "engine": "rclone"}, "UGO", "NUC")["command"]
+    assert mi.startswith("rclone bisync") and "--resync" in mi
+    ar = commands.preview({**base, "mode": "archive", "engine": "tar"}, "UGO", "NUC")
+    assert ar["command"] == "" and "tar.gz" in ar["notes"][0]
+    assert "--dry-run" in commands.join(commands.rsync_argv({**base, "mode": "backup"}, "a/", "b/", True))

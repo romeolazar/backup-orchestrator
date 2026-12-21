@@ -195,3 +195,8 @@ input[type=time]{width:100%;min-height:44px;padding:0 12px;border:1px solid var(
 .hfmenu button.on::after{content:" ✓"}
 
 .pico{flex:none;width:26px;height:26px;border-radius:6px;background:var(--selbg);color:var(--acc);display:grid;place-items:center}
+
+.cmdbox{margin-top:14px;padding:12px;border:1px solid var(--bd);border-radius:8px;background:var(--inp)}
+.cmdh{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.cmdtext{margin:0;padding:10px 12px;border-radius:6px;background:var(--bg);border:1px solid var(--bd2);font:12px/1.6 var(--font);color:var(--ink);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
+.cmdbox #cmdNotes{margin-top:8px;line-height:1.6}
