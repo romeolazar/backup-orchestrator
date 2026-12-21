@@ -244,7 +244,7 @@ function renderSources() {
     return `<tr>
       <td><div class="nm"><span class="rico">${svg(s.type, 18)}</span><span><b>${esc(s.name)}</b>${where}</span></div></td>
       <td><span class="badge b-run">${esc(type)}</span></td>
-      <td class="mono small" style="word-break:break-all">${esc(addr(s))}</td>
+      <td class="mono small" style="overflow-wrap:anywhere">${esc(addr(s))}</td>
       <td><span class="badge ${power.startsWith("WoL") ? "b-warn" : "b-idle"}">${esc(power)}</span></td>
       <td>${used}</td>
       <td><span class="badge b-${cls}">${label}</span></td>
@@ -258,11 +258,11 @@ function renderTransfers() {
     const stats = [t.done, files, t.speed, t.eta && "ETA " + t.eta].filter(Boolean).join(" · ");
     return `<div class="card">
       <div class="split"><div><h3 style="font:600 16px var(--font)">${esc(t.name)} ${t.dry ? '<span class="badge b-warn">dry run</span>' : ""}</h3>
-        <div class="mono small" style="margin-top:4px;color:var(--ink2)">${esc(t.route)} · ${esc(t.engine === "tar" ? "tar.gz" : t.engine)}</div></div>
+        <div class="mono small" style="margin-top:4px;color:var(--ink2);overflow-wrap:anywhere">${esc(t.route)} · ${esc(t.engine === "tar" ? "tar.gz" : t.engine)}</div></div>
         <button class="btn sm danger" data-act="stop" data-id="${t.id}">${svg("stop", 14)}Stop</button></div>
       <div><div class="split" style="font-weight:600;margin-bottom:6px"><span>${esc(t.phase)}</span><span class="eta">${t.pct == null ? "" : t.pct + "%"}</span></div>
         <div class="track" style="height:10px" role="progressbar" aria-label="${esc(t.phase)}" ${t.pct == null ? "" : `aria-valuemin="0" aria-valuemax="100" aria-valuenow="${t.pct}"`}><div class="fill ${t.pct == null ? "indet" : ""}" style="width:${w}%"></div></div></div>
-      <div class="mono small" style="line-height:1.7;color:var(--ink2)"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.file || " ")}</div><div class="eta">${esc(stats || " ")}</div></div>
+      <div class="mono small" style="line-height:1.7;color:var(--ink2)"><div style="overflow-wrap:anywhere;word-break:break-all">${esc(t.file || " ")}</div><div class="eta">${esc(stats || " ")}</div></div>
     </div>`;
   }).join("");
 }
@@ -306,7 +306,7 @@ const PROFILE_ICONS = [
   ["zip", /backup|archive|offline|snapshot|\bzip\b|tar\b|vault|cold/],
 ];
 // Files and folders nobody wants in a backup: NAS recycle bins, macOS and Windows system files.
-const COMMON_EXCLUDES = ["#recycle", "@eaDir", "#snapshot", ".DS_Store", "._*", ".AppleDouble", ".Spotlight-V100", ".fseventsd", ".TemporaryItems", ".Trashes", ".Trash-*",
+const COMMON_EXCLUDES = ["#recycle", "@eaDir", "#snapshot", ".DS_Store", "._*", ".AppleDouble", ".Spotlight-V100", ".fseventsd", ".TemporaryItems", ".Trashes", ".Trash-*", "lost+found",
   "Thumbs.db", "ehthumbs.db", "desktop.ini", "$RECYCLE.BIN", "System Volume Information"];
 function addCommonExcludes() {
   const cur = $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -327,7 +327,7 @@ function renderProfiles() {
     return `<tr>
       <td><div class="nm"><span class="pico" aria-hidden="true">${svg(profileIcon(p.name), 16)}</span><span style="font-weight:600">${esc(p.name)}${warn}</span></div></td>
       <td><span class="badge b-run mtype">${svg(MODES[p.mode].icon, 14)}${esc(MODES[p.mode].label)}</span></td>
-      <td class="mono small" style="line-height:1.6">${esc(p.route).replace(" → ", "<br>→ ").replace(" ⇄ ", "<br>⇄ ")}</td>
+      <td class="mono small" style="line-height:1.6;overflow-wrap:anywhere">${esc(p.route).replace(" → ", "<br>→ ").replace(" ⇄ ", "<br>⇄ ")}</td>
       <td>${esc(p.mode === "mirror" ? "rclone bisync" : p.engine === "tar" ? "tar.gz" : p.engine)}</td>
       <td>${esc(auto)}${next}</td>
       <td>${lastRunBadge(p)}</td>

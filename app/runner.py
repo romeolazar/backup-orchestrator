@@ -16,6 +16,9 @@ from .validate import DESTRUCTIVE, SEMANTIC, interval_minutes
 
 RSYNC_ERR = re.compile(r'^rsync: (?:\[\w+\] )?\w+ "(.*)" failed: (.+?) \(\d+\)\s*$')
 RSYNC_ERR2 = re.compile(r'^rsync: (?:\[\w+\] )?.*?"(.*)": (.+?) \(\d+\)\s*$')
+DEL_ERR = re.compile(r"^rsync: (?:\[\w+\] )?delete_\w+: \w+\((.*)\) failed: (.+?) \(\d+\)\s*$")
+DEL_NOTEMPTY = re.compile(r"^(?:rsync: )?(?:\[\w+\] )?cannot delete non-empty directory: (.*)$")
+DEL_SKIPPED = "IO error encountered -- skipping file deletion"
 RSYNC_PROG = re.compile(r"^\s*([\d,]+)\s+(\d+)%\s+(\S+/s)\s+(\d+:\d+:\d+)")
 RCLONE_PROG = re.compile(r"([\d.]+\s*\S+) / ([\d.]+\s*\S+),\s*(\d+)%,\s*([\d.]+\s*\S+/s),\s*ETA\s*(\S+)")
 RCLONE_FILE = re.compile(r"INFO\s+:\s+(.+?): (Copied|Moved|Deleted|Updated|Renamed)\b")
@@ -90,8 +93,28 @@ class Transfer:
         self.free = None      # (free, total) bytes on the destination after the run
         self.errs = {}        # reason -> count (files rsync could not read or write)
         self.err_first = ""   # first affected folder, relative to its mount
+        self.del_errs = {}    # reason -> count (items rsync could not delete on the destination)
+        self.del_tops = []    # top-level folders (relative to the destination) holding such items
+        self.notempty = 0     # directories that could not be removed because they still hold something
+        self.del_skipped = False  # rsync gave up deleting altogether after an I/O error
         self.open_file = False
         self.verb = VERBS.get(profile["mode"], "Copying") + (" (dry run)" if dry else "")
+
+    def attention(self):
+        """Problems that will not go away by themselves and need a person: [text, ...]."""
+        out = []
+        n = sum(self.del_errs.values()) or self.notempty
+        if n:
+            top = max(self.del_errs, key=self.del_errs.get) if self.del_errs else "directory not empty"
+            msg = f"{n:,} item(s) could not be deleted on the destination ({top})"
+            if self.del_tops:
+                msg += " in " + ", ".join(f'"{t}"' for t in self.del_tops[:3])
+            if "ermission" in top or "not permitted" in top:
+                msg += ". Delete them there as an administrator (for example sudo rm -rf) or fix their owner and permissions"
+            out.append(msg)
+        if self.del_skipped:
+            out.append("rsync skipped all deletions because of errors earlier in the run. Fix those errors and run the profile again")
+        return out
 
     def public(self, route):
         p = self.profile
@@ -198,6 +221,8 @@ class Runner:
         if tr.del_names:
             st["deleted_sample"] = list(tr.del_names)
         st["failed"] = sum(tr.errs.values())
+        if tr.attention():
+            st["attention"] = tr.attention()
         if tr.free:
             st["free"], st["disk_total"] = tr.free
         return st
@@ -345,6 +370,8 @@ class Runner:
         rt["next_run"] = schedule.next_after(p, time.time()) if p.get("enabled", True) else None
         if self.store.get("profiles", p["id"]):
             self.store.patch_runtime("profiles", p["id"], **rt)
+        for note in tr.attention():
+            self.log.warn("Needs manual action: " + note, name)
         level = {"ok": "info", "warn": "warn"}.get(status, "error")
         getattr(self.log, level)(f"Finished ({status}): {summary}", name)
         self.db.add(p["id"], name, tr.started, status, tr.dry, tr.manual, summary, output)
@@ -544,6 +571,20 @@ class Runner:
         return rc, "\n".join(tail)
 
     def _parse(self, tr, line):
+        if DEL_SKIPPED in line:
+            tr.del_skipped = True
+            return
+        m = DEL_ERR.match(line) or DEL_NOTEMPTY.match(line)
+        if m:
+            path = m.group(1).lstrip("/")
+            if m.lastindex and m.lastindex >= 2:
+                tr.del_errs[m.group(2)] = tr.del_errs.get(m.group(2), 0) + 1
+            else:
+                tr.notempty += 1
+            top = path.split("/")[0]
+            if top and top not in tr.del_tops:
+                tr.del_tops.append(top)
+            return
         m = RSYNC_ERR.match(line) or RSYNC_ERR2.match(line)
         if m:
             reason = m.group(2)
@@ -652,6 +693,8 @@ class Runner:
         if rc == 0:
             tr.pct = 100
             return "ok", summary, out
+        if engine == "rsync" and rc in (23, 24) and tr.attention() and not tr.errs:
+            return "warn", f"{summary}; needs manual action: " + "; ".join(tr.attention()), out
         if engine == "rsync" and rc in (23, 24):
             why = "some files vanished during the run" if rc == 24 else "some files could not be transferred"
             if tr.errs:
@@ -661,6 +704,8 @@ class Runner:
                     why += f" (first in {tr.err_first})"
                 if "ermission" in top:
                     why += ". The destination refuses writes there: check owner and permissions of that folder (NFS root squash? SMB user rights?)"
+            if tr.attention():
+                why += "; needs manual action: " + "; ".join(tr.attention())
             return "warn", f"{summary}; {why}", out
         last = out.strip().splitlines()[-1] if out.strip() else "no output"
         return "error", f"{engine} exited with code {rc}: {last}", out

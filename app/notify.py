@@ -269,27 +269,56 @@ def deleted_sample(ctx, limit):
 
 
 def telegram_text(kind, ctx):
+    """Short, sectioned message: headline, route, what needs attention, key numbers, details."""
     head, _, mark = LOOK[kind]
-    lines = [f"{mark} <b>{_x(ctx['name'])}</b> {head}"]
+    st = ctx.get("stats") or {}
+    dry = bool(ctx.get("dry"))
+    out = [f"{mark} <b>{_x(ctx['name'])}</b> {head}",
+           f"<i>{_x(ctx.get('mode_label', ''))}{' (dry run)' if dry else ''}</i> · {_x(ctx.get('route', ''))}"]
     if kind in ("woke", "poweroff"):
-        lines.append(", ".join(_x(h) for h in (ctx.get("woke") if kind == "woke" else ctx.get("poweroff")) or []))
-    if ctx.get("summary") and kind not in ("start", "woke", "poweroff"):
-        lines.append(_x(ctx["summary"]))
-    lines.append(f"<i>{_x(ctx.get('mode_label', ''))}{' (dry run)' if ctx.get('dry') else ''}</i> · {_x(ctx.get('route', ''))}")
+        out += ["", ", ".join(_x(h) for h in (ctx.get("woke") if kind == "woke" else ctx.get("poweroff")) or [])]
+        return "\n".join(out)
+    if kind == "start":
+        return "\n".join(out)
+    if ctx.get("summary") and kind in ("warn", "error", "stopped") and not (st.get("attention") and kind == "warn"):
+        out += ["", _x(ctx["summary"])]
+    if st.get("attention") and kind in ("ok", "warn", "error"):
+        out += ["", "🛠️ <b>Needs manual action</b>"] + [f"• {_x(t)}" for t in st["attention"]]
     if kind in ("ok", "warn", "error", "stopped"):
-        rows = stat_rows(ctx)
-        if rows:
-            lines.append("━━━━━━━━━━━━━━━━━")
-            lines += [f"{e} <b>{_x(k)}:</b> {_x(v)}" for k, v, e in rows]
+        lines = []
+        if st.get("transferred") is not None and (st["transferred"] or st.get("total_files") is not None):
+            size = f" · {human_bytes(ctx['bytes'])}" if ctx.get("bytes") else ""
+            lines.append(f"🆕 <b>{st['transferred']:,}</b> {'to transfer' if dry else 'transferred'}{size}")
+        if st.get("deleted"):
+            lines.append(f"🗑️ <b>{st['deleted']:,}</b> {'would be deleted' if dry else 'deleted'}{deleted_detail(st)}")
+        if st.get("failed"):
+            lines.append(f"⚠️ <b>{st['failed']:,}</b> failed")
+        timing = []
+        if ctx.get("ended") and ctx.get("started"):
+            timing.append(f"⏱️ {human_duration(ctx['ended'] - ctx['started'])}")
+        if st.get("speed") and not dry:
+            timing.append(f"🚀 {human_bytes(st['speed'])}/s")
+        if timing:
+            lines.append(" · ".join(timing))
+        if st.get("free") is not None and st.get("disk_total"):
+            used = round(100 * (st["disk_total"] - st["free"]) / st["disk_total"])
+            lines.append(f"💾 {_x(ctx.get('dst_name') or 'Destination')}: {human_bytes(st['free'])} free ({used}% used)")
+        if st.get("total_size") is not None:
+            files = f" · {st['total_files']:,} files" if st.get("total_files") is not None else ""
+            lines.append(f"📦 Source: {human_bytes(st['total_size'])}{files}")
+        if ctx.get("summary") and kind == "ok" and st.get("transferred") is None:
+            out += ["", _x(ctx["summary"])]
+        if lines:
+            out += [""] + lines
     sample = deleted_sample(ctx, 8) if kind in ("ok", "warn", "stopped") else []
     if sample:
-        total = (ctx.get("stats") or {}).get("deleted", len(sample))
-        title = "Would delete" if ctx.get("dry") else "Deleted"
+        total = st.get("deleted", len(sample))
+        title = "Would delete" if dry else "Deleted"
         more = f"\n... and {total - len(sample):,} more" if total > len(sample) else ""
-        lines.append(f"<b>{title}, first {len(sample)}:</b>\n<pre>" + _x("\n".join(s[:70] for s in sample) + more) + "</pre>")
+        out += ["", f"<b>{title}, first {len(sample)}:</b>", "<pre>" + _x("\n".join(x[:70] for x in sample) + more) + "</pre>"]
     if kind == "error" and ctx.get("output_tail"):
-        lines.append("<pre>" + _x("\n".join(ctx["output_tail"].splitlines()[-6:])[-600:]) + "</pre>")
-    return "\n".join(lines)
+        out += ["", "<pre>" + _x("\n".join(ctx["output_tail"].splitlines()[-6:])[-600:]) + "</pre>"]
+    return "\n".join(out)
 
 
 def log_attachment(kind, ctx, mode):
@@ -395,6 +424,10 @@ def email_parts(kind, ctx):
                  f'{"Would be deleted" if dry else "Deleted"}, first {len(sample)}</div>'
                  f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {MONO};'
                  f'white-space:pre-wrap;word-break:break-word">{_x(chr(10).join(sample) + more)}</pre>')
+    if st.get("attention") and finished:
+        items = "".join(f'<li style="margin:4px 0">{_x(t)}</li>' for t in st["attention"])
+        tail = (f'<div style="margin-top:18px;padding:14px 16px;background:#FCEFD2;border:1px solid #E8C97A;border-radius:10px;font:13px {SANS};color:#5C3A00">'
+                f'<div style="font:700 13px {SANS};margin-bottom:4px">Needs manual action</div><ul style="margin:6px 0 0;padding-left:18px">{items}</ul></div>') + tail
     note = ""
     if ctx.get("attached"):
         note = f'<div style="margin-top:14px;font:12px {SANS};color:#6B7585">The full log is attached: {_x(ctx["attached"])}</div>'
@@ -420,6 +453,8 @@ def email_parts(kind, ctx):
         lines_txt.append(f"{label}: {value}{' ' + sub if sub else ''}")
     if finished and st.get("free") is not None and st.get("disk_total"):
         lines_txt.append(f"{ctx.get('dst_name') or 'Destination'} free space: {human_bytes(st['free'])} of {human_bytes(st['disk_total'])}")
+    for t in (st.get("attention") or []) if finished else []:
+        lines_txt.append("NEEDS MANUAL ACTION: " + t)
     if finished and deleted_sample(ctx, 20):
         lines_txt.append(f"{'Would be deleted' if dry else 'Deleted'}, first items: " + "; ".join(deleted_sample(ctx, 10)))
     txt = "\n".join(lines_txt)

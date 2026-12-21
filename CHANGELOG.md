@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.6
+
+**Deletions that fail**
+- When rsync cannot delete something on the destination (typically files owned by root while the transfer runs as another user), the run now says so: **"Needs manual action"** in the log, in the run summary, in the e-mail (a highlighted box) and on Telegram. The message names the folder and what to do (delete it as an administrator or fix the owner). If rsync skips all deletions because of an I/O error, that is reported too.
+
+**Telegram**
+- The message is reorganized into short sections: headline and route, what needs attention, then a few lines with the key numbers (transferred, deleted, failed, duration and speed, free space, source size).
+
+**Exclude patterns**
+- **lost+found** is now part of the common exclusions. The button is called **Add common system files and folders**.
+
+**Interface**
+- Long paths now wrap in the Repositories table, the Profiles table and the Active transfers card, instead of being cut off.
+
+**Upgrade notes**
+- `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
+
 ## 0.4.5
 
 **Run output and logs**

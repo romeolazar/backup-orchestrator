@@ -27,7 +27,7 @@ def test_email_is_html_and_escaped():
 
 def test_telegram_text_escapes_and_summarises():
     t = telegram_text("ok", ctx())
-    assert "&lt;x&gt;" in t and "12 file(s)" in t and "5.0 GB" in t
+    assert "&lt;x&gt;" in t and "12 file(s)" in t
     assert "<pre>" in telegram_text("error", ctx())
 
 
@@ -88,7 +88,7 @@ def test_run_sends_events_and_exact_progress(tmp_path):
     assert sent[-1][1]["files"] == 3
     st = sent[-1][1]["stats"]
     assert st["total_files"] == 3 and st["transferred"] == 3 and st["free"] > 0 and st["disk_total"] >= st["free"]
-    assert "Total files" in telegram_text("ok", sent[-1][1]) and "free space" in telegram_text("ok", sent[-1][1])
+    assert "3 files" in telegram_text("ok", sent[-1][1]) and "free (" in telegram_text("ok", sent[-1][1])
 
 
 def test_rsync_permission_errors_are_summarised(tmp_path):
@@ -107,8 +107,7 @@ def test_stats_show_up_in_messages():
     st = {"total_size": 3 * 1024 ** 4, "total_files": 6579, "transferred": 472, "deleted": 5, "failed": 2,
           "speed": 70e6, "free": 2 * 1024 ** 4, "disk_total": 8 * 1024 ** 4}
     t = telegram_text("ok", ctx(stats=st, dst_name="zyxel"))
-    for needle in ("Total source size:</b> 3.0 TB", "Total files:</b> 6,579", "Transferred:</b> 472", "Deleted:</b> 5",
-                   "Failed:</b> 2", "Data sent:</b> 5.0 GB", "Speed:</b> 66.8 MB/s", "Duration:</b>", "zyxel free space:</b> 2.0 TB (75% used)"):
+    for needle in ("Source: 3.0 TB · 6,579 files", "<b>472</b> transferred · 5.0 GB", "<b>5</b> deleted", "<b>2</b> failed", "66.8 MB/s", "zyxel: 2.0 TB free (75% used)"):
         assert needle in t, needle
     _, htm, txt = email_parts("ok", ctx(stats=st, dst_name="zyxel"))
     assert "zyxel free space" in htm and "6,579 files" in htm and "6,579" in txt
@@ -133,10 +132,10 @@ def test_rsync_stats_are_parsed(tmp_path):
 def test_dry_run_messages_say_would_and_skip_speed():
     st = {"total_files": 100, "transferred": 40, "deleted": 2, "speed": 46000.0}
     t = telegram_text("ok", ctx(stats=st, dry=True))
-    assert "Would transfer:</b> 40" in t and "Would delete:</b> 2" in t and "Would send:</b>" in t
+    assert "<b>40</b> to transfer" in t and "<b>2</b> would be deleted" in t and "5.0 GB" in t
     assert "Speed" not in t and "Transferred" not in t and "Data sent" not in t
     live = telegram_text("ok", ctx(stats=st))
-    assert "Transferred:</b> 40" in live and "Speed:</b>" in live
+    assert "<b>40</b> transferred" in live and "KB/s" in live
 
 
 def test_email_attachment_rules_and_note():
@@ -213,7 +212,7 @@ def test_deleted_breakdown_and_sample_in_messages():
     st = {"deleted": 617, "deleted_files": 282, "deleted_dirs": 335, "deleted_sample": ["Old Artist/Old Album/", "Old Artist/Old Album/01.mp3"]}
     c = ctx(stats=st, dry=True)
     t = telegram_text("ok", c)
-    assert "Would delete:</b> 617 (282 files, 335 folders)" in t and "Old Artist/Old Album/01.mp3" in t and "615 more" in t
+    assert "<b>617</b> would be deleted (282 files, 335 folders)" in t and "Old Artist/Old Album/01.mp3" in t and "615 more" in t
     _, htm, txt = email_parts("ok", c)
     assert "282 files, 335 folders" in htm and "Old Artist/Old Album/" in htm and "Would be deleted" in htm
     assert "Old Artist" in txt
@@ -232,3 +231,21 @@ def test_deletions_are_counted_by_kind(tmp_path):
     assert st["deleted_files"] == 1 and st["deleted_dirs"] == 2 and st["deleted_sample"][0] == "Old/Album/01.mp3"
     tr.files = 0
     assert "3 deleted (1 files, 2 folders)" in runner._result(tr, "rsync", 0, "")[1]
+
+
+def test_delete_permission_errors_need_manual_action():
+    from app.runner import Transfer, Runner
+    tr = Transfer({"id": "p", "name": "music", "mode": "sync", "engine": "rsync"}, False, True)
+    r = Runner.__new__(Runner)
+    for ln in ["rsync: [receiver] delete_file: unlink(Music/Zaz/album.nfo) failed: Permission denied (13)",
+               "rsync: [receiver] delete_file: unlink(Music/Sia/album.nfo) failed: Permission denied (13)",
+               "cannot delete non-empty directory: Music/Zaz",
+               "IO error encountered -- skipping file deletion"]:
+        Runner._parse(r, tr, ln)
+    a = tr.attention()
+    assert len(a) == 2 and "administrator" in a[0] and '"Music"' in a[0] and "2 item(s)" in a[0] and "skipped all deletions" in a[1]
+    status, summary, _ = Runner._result(r, tr, "rsync", 23, "")
+    assert status == "warn" and "needs manual action" in summary
+    c = ctx(stats=Runner._stats(tr))
+    assert "Needs manual action" in telegram_text("warn", c)
+    assert "Needs manual action" in email_parts("warn", c)[1]
