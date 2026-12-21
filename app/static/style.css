@@ -113,3 +113,4 @@ h4{margin:0;font:600 15px Inter,system-ui,sans-serif}
 .swc input{position:absolute;inset:-6px;width:60px;height:60px;opacity:0;cursor:pointer}
 .eta{font-variant-numeric:tabular-nums}
 @media (max-width:640px){.top{align-items:flex-start}}
+.foot{max-width:1200px;margin:0 auto;padding:0 24px 28px;display:flex;gap:8px;justify-content:center;color:var(--mute);font-size:13px}.foot a{color:var(--mute)}.foot a:hover{color:var(--acc)}

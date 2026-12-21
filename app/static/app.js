@@ -233,7 +233,7 @@ async function renderLogs() {
   if (lastHtml.lv !== lv) { lastHtml.lv = lv; $("#logLevels").innerHTML = lv; }
 }
 async function refresh() {
-  try { S = await api("GET", "/api/state"); applyAppearance(); render(); await renderLogs(); } catch (e) { $("#summary").textContent = "Cannot reach the server: " + e.message; }
+  try { S = await api("GET", "/api/state"); $("#ver").textContent = "v" + S.version; applyAppearance(); render(); await renderLogs(); } catch (e) { $("#summary").textContent = "Cannot reach the server: " + e.message; }
 }
 
 // ---------- source dialog ----------

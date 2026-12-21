@@ -59,6 +59,15 @@ AUTH_USER, AUTH_PASS = os.environ.get("BO_USER", ""), os.environ.get("BO_PASSWOR
 
 
 @app.middleware("http")
+async def no_stale_ui(request: Request, call_next):
+    """The UI files change with every release: make browsers revalidate instead of reusing old copies."""
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.middleware("http")
 async def basic_auth(request: Request, call_next):
     if AUTH_USER and AUTH_PASS and request.url.path != "/api/health":
         ok = False
