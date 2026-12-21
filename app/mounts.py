@@ -8,6 +8,16 @@ class MountError(RuntimeError):
     pass
 
 
+def nfs_options(version, extra=""):
+    """NFS mount options. NFSv3 needs rpc.statd for network locking, which a container does not run:
+    keep locks local (nolock) unless the user chose a locking option. Backups do not need network locks."""
+    opts = f"vers={version}," + (extra or "rw,hard,noatime")
+    if str(version) == "3" and not any(o in ("lock", "nolock", "local_lock=all", "local_lock=flock", "local_lock=posix", "local_lock=none")
+                                       or o.startswith("local_lock") for o in opts.split(",")):
+        opts += ",nolock"
+    return opts
+
+
 class Mounts:
     def __init__(self, store, root=None):
         self.store = store
@@ -82,9 +92,7 @@ class Mounts:
                 except OSError:
                     pass
         else:
-            opts = f"vers={src['version']}"
-            opts += "," + (extra or "rw,hard,noatime")
-            self._run(["mount", "-t", "nfs", f"{src['host']}:{src['share']}", mp, "-o", opts])
+            self._run(["mount", "-t", "nfs", f"{src['host']}:{src['share']}", mp, "-o", nfs_options(src["version"], extra)])
 
     def _umount(self, mp):
         if not os.path.ismount(mp):

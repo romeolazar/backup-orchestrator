@@ -480,6 +480,7 @@ function infoHtml(k) {
     repos: "Repositories are the places your data lives: SMB shares, NFS exports and folders on the Docker host. Profiles copy data between them.",
     profiles: "A profile says what to copy from one repository to another, with which method, and when it runs.",
     history: "Every run is recorded here, scheduled or manual. Click the file icon to read the full output of a run.",
+    poweroff: "Waking and powering off are separate. If the host is already running, the job simply uses it. When this switch is on, the host is shut down after the job in every case, also when it was already running, unless another running job still needs it. A host that is already off is skipped.",
     when: `Intervals repeat a fixed time after the previous run. A schedule starts at fixed days and times in the server time zone (${S.timezone || "UTC"}). If the container was off at that time, the run starts once when it is back.`,
   }[k] || "";
   return `<p>${esc(t)}</p>`;

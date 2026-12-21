@@ -128,3 +128,12 @@ def test_rsync_stats_are_parsed(tmp_path):
     st = runner._stats(tr)
     assert st["total_files"] == 6266 and st["deleted"] == 1762 and st["transferred"] == 472
     assert st["total_size"] == 1177938055714 and abs(st["speed"] - 73283153.49) < 1 and tr.bytes == 147079760556
+
+
+def test_dry_run_messages_say_would_and_skip_speed():
+    st = {"total_files": 100, "transferred": 40, "deleted": 2, "speed": 46000.0}
+    t = telegram_text("ok", ctx(stats=st, dry=True))
+    assert "Would transfer:</b> 40" in t and "Would delete:</b> 2" in t and "Would send:</b>" in t
+    assert "Speed" not in t and "Transferred" not in t and "Data sent" not in t
+    live = telegram_text("ok", ctx(stats=st))
+    assert "Transferred:</b> 40" in live and "Speed:</b>" in live

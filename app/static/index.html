@@ -98,7 +98,7 @@
       <div><label class="l" for="s_bt">Boot timeout (s)</label><input type="number" id="s_bt" min="30" max="1800" value="300"></div>
       <div><label class="l" for="s_delay">Settle delay (s)</label><input type="number" id="s_delay" min="0" max="300" value="10"></div>
     </div>
-    <label class="chk"><span class="switch"><input type="checkbox" id="s_po"><i></i></span> Power off after the job, but only if the job woke it</label>
+    <div class="row"><label class="chk"><span class="switch"><input type="checkbox" id="s_po"><i></i></span> Power off after the job</label><button class="info" type="button" data-info="poweroff" aria-label="About power off">i</button></div>
     <div id="poFields"><label class="l" for="s_cmd">Shutdown command</label><input type="text" id="s_cmd" class="mono" placeholder="ssh -i /data/ssh/id_ed25519 -o StrictHostKeyChecking=accept-new admin@10.0.10.20 'sudo poweroff'">
       <label class="l" for="s_popass" style="margin-top:10px">SSH password (optional)</label>
       <input type="password" id="s_popass" autocomplete="new-password">

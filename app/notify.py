@@ -226,20 +226,21 @@ def _x(s):
 def stat_rows(ctx):
     """(label, value, emoji) for the run statistics we know about."""
     st = ctx.get("stats") or {}
+    dry = bool(ctx.get("dry"))  # a dry run changes nothing: say what would happen, and skip the meaningless speed
     rows = []
     if st.get("total_size") is not None:
         rows.append(("Total source size", human_bytes(st["total_size"]), "📦"))
     if st.get("total_files") is not None:
         rows.append(("Total files", f"{st['total_files']:,}", "📂"))
     if st.get("transferred") is not None and (st["transferred"] or st.get("total_files") is not None):
-        rows.append(("Transferred", f"{st['transferred']:,}", "🆕"))
+        rows.append(("Would transfer" if dry else "Transferred", f"{st['transferred']:,}", "🆕"))
     if st.get("deleted"):
-        rows.append(("Deleted", f"{st['deleted']:,}", "🗑️"))
+        rows.append(("Would delete" if dry else "Deleted", f"{st['deleted']:,}", "🗑️"))
     if st.get("failed"):
         rows.append(("Failed", f"{st['failed']:,}", "⚠️"))
     if ctx.get("bytes"):
-        rows.append(("Data sent", human_bytes(ctx["bytes"]), "📊"))
-    if st.get("speed"):
+        rows.append(("Would send" if dry else "Data sent", human_bytes(ctx["bytes"]), "📊"))
+    if st.get("speed") and not dry:
         rows.append(("Speed", human_bytes(st["speed"]) + "/s", "🚀"))
     if ctx.get("ended") and ctx.get("started"):
         rows.append(("Duration", human_duration(ctx["ended"] - ctx["started"]), "⏱️"))

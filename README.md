@@ -44,7 +44,7 @@ One small Docker container, one page.
 | Archive | Packs the source folder into a dated `.tar.gz` in the destination (for example `Config-files_2026-12-21_030000.tar.gz`). Keeps the newest N, skips the run when nothing changed. Great for configuration files. The source is never changed. | built in |
 
 * **Automatic transfers** every 5, 15, 30, 60 or 120 minutes, a custom interval, or manual only. Each profile has an on/off switch and shows its next run.
-* **Standby NAS**: give a source a MAC address and it is woken (Wake-on-LAN) when a job needs it, then powered off over SSH after the job, **only if the job woke it**.
+* **Standby NAS**: give a source a MAC address and it is woken (Wake-on-LAN) when a job needs it, then powered off over SSH after the job. The two are independent: a host that is already running is simply used, and the power-off switch, when on, shuts it down after the job either way (unless another running job still needs it).
 * **Active transfers** with progress, speed, ETA and a Stop button. **Logs** with filters by level and profile, and the full output of every run.
 * Light and dark theme. Optional HTTP basic auth.
 

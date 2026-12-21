@@ -197,7 +197,7 @@ class Runner:
         p = tr.profile
         name = p["name"]
         status, summary, output = "error", "", ""
-        woke, acquired = [], []
+        woke, acquired, used = [], [], []
         got_slot = False
         try:
             tr.phase = "Queued"
@@ -209,6 +209,7 @@ class Runner:
             self._notify("start", tr)
             src, dst = self._src(p["src"]["source"]), self._src(p["dst"]["source"])
             tr.sources = {src["id"], dst["id"]}
+            used = list({src["id"]: src, dst["id"]: dst}.values())
             for s in {src["id"]: src, dst["id"]: dst}.values():
                 if self._ensure_awake(tr, s):
                     woke.append(s)
@@ -244,7 +245,7 @@ class Runner:
                     self.mounts.release(s)
                 except Exception as e:  # noqa: BLE001
                     self.log.warn(f"Unmount of {s['name']} failed: {e}", name)
-            self._finish(tr, status, summary, output, woke)
+            self._finish(tr, status, summary, output, woke, used)
             if got_slot:
                 self.sem.release()
 
@@ -286,13 +287,18 @@ class Runner:
         except OSError:
             pass
 
-    def _finish(self, tr, status, summary, output, woke):
+    def _finish(self, tr, status, summary, output, woke, used=()):
         p = tr.profile
         name = p["name"]
-        # power off hosts we woke, unless another running job still needs them
+        # Waking and powering off are independent: a host is woken only if it is down, and powered off after
+        # the job whenever its power-off switch is on, however it got started. A host that another running
+        # job still needs is left alone.
         off = []
-        for s in woke:
+        for s in used or woke:
             if not s.get("poweroff", {}).get("enabled"):
+                continue
+            if power.reachable(s) is False:
+                self.log.info(f"{s['name']}: already off, nothing to power off", name)
                 continue
             with self.lock:
                 busy = any(o is not tr and s["id"] in o.sources for o in self.active.values())

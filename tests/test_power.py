@@ -60,11 +60,22 @@ def test_standby_host_is_woken_used_and_powered_off(tmp_path, monkeypatch):
     assert marker.exists()  # powered off because the job woke it
 
 
-def test_running_host_is_never_powered_off(tmp_path, monkeypatch):
+def test_running_host_is_used_without_waking_and_still_powered_off(tmp_path, monkeypatch):
     runner, p, state, marker, share = build(tmp_path, monkeypatch, host_up=True)
     r = finish(runner, p)
     assert r["status"] == "ok", r
-    assert state["wol"] == 0 and not marker.exists()
+    assert state["wol"] == 0 and marker.exists()  # not woken, but the power-off switch is on
+
+
+def test_power_off_switch_off_leaves_host_running(tmp_path, monkeypatch):
+    runner, p, state, marker, share = build(tmp_path, monkeypatch, host_up=True)
+    for s in runner.store.all("sources"):
+        if s.get("poweroff", {}).get("enabled"):
+            s["poweroff"]["enabled"] = False
+            runner.store.put("sources", s)
+    r = finish(runner, p)
+    assert r["status"] == "ok", r
+    assert not marker.exists()
 
 
 def test_poweroff_password_goes_through_env_not_the_command():
@@ -83,3 +94,12 @@ def test_poweroff_password_is_stored_encrypted_and_hidden(tmp_path):
     kept = clean_source({"type": "nfs", "name": "Z", "host": "10.0.0.2", "share": "/bkp",
                          "poweroff": {"enabled": True, "command": "x"}}, sec, s)
     assert kept["poweroff"]["password_enc"] == s["poweroff"]["password_enc"]
+
+
+def test_nfs3_gets_nolock_by_default():
+    from app.mounts import nfs_options
+    assert nfs_options("3") == "vers=3,rw,hard,noatime,nolock"
+    assert nfs_options("3", "rw,soft") == "vers=3,rw,soft,nolock"
+    assert nfs_options("3", "rw,nolock") == "vers=3,rw,nolock"
+    assert nfs_options("3", "rw,lock") == "vers=3,rw,lock"
+    assert nfs_options("4.2") == "vers=4.2,rw,hard,noatime"
