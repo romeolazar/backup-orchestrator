@@ -86,3 +86,15 @@ def test_run_sends_events_and_exact_progress(tmp_path):
     assert seen["total"] == 600_000 and seen["files"] == 3 and seen["phase"] == "Backing up"
     assert [k for k, _ in sent][0] == "start" and sent[-1][0] == "ok"
     assert sent[-1][1]["files"] == 3
+
+
+def test_rsync_permission_errors_are_summarised(tmp_path):
+    from app.runner import Transfer
+    store = Store(str(tmp_path))
+    runner = Runner(store, Mounts(store), LogBuf(), RunDB(str(tmp_path)))
+    tr = Transfer({"name": "p", "mode": "sync", "engine": "rsync"}, False, True)
+    for f in ("a", "b"):
+        runner._parse(tr, f'rsync: [receiver] mkstemp "/mnt/src/dcea8fa018/videography/videos/2025/12/.{f}.mov.1BYhKB" failed: Permission denied (13)')
+    status, summary, _ = runner._result(tr, "rsync", 23, "")
+    assert status == "warn" and "2 file(s) failed: Permission denied" in summary
+    assert "/videography/videos/2025/12" in summary and "permissions" in summary

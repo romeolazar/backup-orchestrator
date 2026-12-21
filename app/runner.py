@@ -14,6 +14,8 @@ from . import power, retention
 from .mounts import MountError
 from .validate import DESTRUCTIVE, SEMANTIC, interval_minutes
 
+RSYNC_ERR = re.compile(r'^rsync: (?:\[\w+\] )?\w+ "(.*)" failed: (.+?) \(\d+\)\s*$')
+RSYNC_ERR2 = re.compile(r'^rsync: (?:\[\w+\] )?.*?"(.*)": (.+?) \(\d+\)\s*$')
 RSYNC_PROG = re.compile(r"^\s*([\d,]+)\s+(\d+)%\s+(\S+/s)\s+(\d+:\d+:\d+)")
 RCLONE_PROG = re.compile(r"([\d.]+\s*\S+) / ([\d.]+\s*\S+),\s*(\d+)%,\s*([\d.]+\s*\S+/s),\s*ETA\s*(\S+)")
 RCLONE_FILE = re.compile(r"INFO\s+:\s+(.+?): (Copied|Moved|Deleted|Updated|Renamed)\b")
@@ -77,6 +79,8 @@ class Transfer:
         self.bps = 0.0
         self.samples = deque()
         self.t0 = None
+        self.errs = {}        # reason -> count (files rsync could not read or write)
+        self.err_first = ""   # first affected folder, relative to its mount
         self.open_file = False
         self.verb = VERBS.get(profile["mode"], "Copying") + (" (dry run)" if dry else "")
 
@@ -457,6 +461,13 @@ class Runner:
         return rc, "\n".join(tail)
 
     def _parse(self, tr, line):
+        m = RSYNC_ERR.match(line) or RSYNC_ERR2.match(line)
+        if m:
+            reason = m.group(2)
+            tr.errs[reason] = tr.errs.get(reason, 0) + 1
+            if not tr.err_first:
+                tr.err_first = os.path.dirname(re.sub(r"^/mnt/src/[^/]+", "", m.group(1))) or "/"
+            return
         m = RSYNC_PROG.match(line)
         if m:
             if tr.total_bytes is not None:  # exact mode: per-file counters, totals from the scan
@@ -533,6 +544,13 @@ class Runner:
             return "ok", summary, out
         if engine == "rsync" and rc in (23, 24):
             why = "some files vanished during the run" if rc == 24 else "some files could not be transferred"
+            if tr.errs:
+                top = max(tr.errs, key=tr.errs.get)
+                why = f"{sum(tr.errs.values())} file(s) failed: {top}"
+                if tr.err_first:
+                    why += f" (first in {tr.err_first})"
+                if "ermission" in top:
+                    why += ". The destination refuses writes there: check owner and permissions of that folder (NFS root squash? SMB user rights?)"
             return "warn", f"{summary}; {why}", out
         last = out.strip().splitlines()[-1] if out.strip() else "no output"
         return "error", f"{engine} exited with code {rc}: {last}", out
