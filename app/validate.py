@@ -2,10 +2,13 @@
 import re
 import uuid
 
-MODES = ("backup", "snap", "sync", "mirror", "move")
-ENGINES = ("rsync", "rclone")
+from . import archive as arc
+from . import schedule as sched
+
+MODES = ("backup", "snap", "sync", "mirror", "archive", "move")  # "move" only for profiles made before Archive existed
+ENGINES = ("rsync", "rclone", "tar")
 DESTRUCTIVE = ("sync", "mirror", "move")  # first run is always a dry run
-INTERVALS = ("5", "15", "30", "60", "120", "custom", "off")
+INTERVALS = ("5", "15", "30", "60", "120", "custom", "schedule", "off")
 SRC_TYPES = ("smb", "nfs", "local")
 
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._:-]*[A-Za-z0-9])?$")
@@ -109,6 +112,8 @@ def clean_source(body, secrets, existing=None):
     p = {"enabled": bool(po.get("enabled")) and t != "local"}
     if p["enabled"]:
         p["command"] = _text(po.get("command"), "Shutdown command", 400)
+        pw = po.get("password")
+        p["password_enc"] = secrets.enc(pw) if pw else (existing.get("poweroff") or {}).get("password_enc", "")
     s["poweroff"] = p
     return s
 
@@ -118,7 +123,9 @@ def clean_profile(body, source_ids, existing=None):
     mode = body.get("mode")
     if mode not in MODES:
         raise ValidationError("Unknown profile type")
-    engine = body.get("engine") or ("rclone" if mode == "mirror" else "rsync")
+    if mode == "move" and existing.get("mode") != "move":
+        raise ValidationError("Move was replaced by Archive")
+    engine = "tar" if mode == "archive" else (body.get("engine") or ("rclone" if mode == "mirror" else "rsync"))
     if engine not in ENGINES:
         raise ValidationError("Unknown engine")
     if mode == "snap" and engine != "rsync":
@@ -133,9 +140,19 @@ def clean_profile(body, source_ids, existing=None):
         ends[k] = {"source": e["source"], "path": clean_path(e.get("path"))}
     if ends["src"] == ends["dst"]:
         raise ValidationError("Source and destination are the same folder")
+    if mode == "archive" and ends["src"]["source"] == ends["dst"]["source"]:
+        sp, dp = ends["src"]["path"].rstrip("/"), ends["dst"]["path"].rstrip("/")
+        if sp == "" or dp == sp or dp.startswith(sp + "/"):
+            raise ValidationError("The archive destination must be outside the source folder")
     interval = str(body.get("interval") or "off")
     if interval not in INTERVALS:
         raise ValidationError("Invalid interval")
+    schedule = None
+    if interval == "schedule":
+        try:
+            schedule = sched.clean(body.get("schedule"), existing.get("schedule"))
+        except sched.ScheduleError as e:
+            raise ValidationError(str(e))
     ret = body.get("retention") or {}
     excludes = [x.strip() for x in (body.get("excludes") or []) if str(x).strip()]
     if any("\n" in x or len(x) > 200 for x in excludes):
@@ -149,12 +166,16 @@ def clean_profile(body, source_ids, existing=None):
         "mode": mode, "engine": engine,
         "src": ends["src"], "dst": ends["dst"],
         "interval": interval,
+        "schedule": schedule,
         "custom_minutes": _int(body.get("custom_minutes"), 1, 100000, "Minutes", 60),
         "enabled": bool(body.get("enabled", True)),
         "retention": {"daily": _int(ret.get("daily"), 0, 3650, "Daily", 7),
                       "weekly": _int(ret.get("weekly"), 0, 520, "Weekly", 4),
                       "monthly": _int(ret.get("monthly"), 0, 240, "Monthly", 6)},
         "conflict": conflict,
+        "keep": _int(body.get("keep"), 0, 10000, "Keep", 14),
+        "skip_unchanged": bool(body.get("skip_unchanged", True)),
+        "prefix": existing.get("prefix") or arc.slug(_text(body.get("name"), "Name", 60)),
         "older_than_days": _int(body.get("older_than_days"), 1, 36500, "Age", 90),
         "verify": bool(body.get("verify", True)),
         "excludes": excludes,

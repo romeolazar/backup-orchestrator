@@ -65,3 +65,21 @@ def test_running_host_is_never_powered_off(tmp_path, monkeypatch):
     r = finish(runner, p)
     assert r["status"] == "ok", r
     assert state["wol"] == 0 and not marker.exists()
+
+
+def test_poweroff_password_goes_through_env_not_the_command():
+    src = {"poweroff": {"command": "printf %s \"$SSHPASS\""}}
+    assert power.run_poweroff(src, password="s3cret") == (0, "s3cret")
+    assert power.run_poweroff(src) == (0, "")
+
+
+def test_poweroff_password_is_stored_encrypted_and_hidden(tmp_path):
+    from app.store import Secrets
+    from app.validate import clean_source
+    sec = Secrets(str(tmp_path))
+    s = clean_source({"type": "nfs", "name": "Z", "host": "10.0.0.2", "share": "/bkp",
+                      "poweroff": {"enabled": True, "command": "sshpass -e ssh root@10.0.0.2 poweroff", "password": "pw1"}}, sec)
+    assert "pw1" not in str(s) and sec.dec(s["poweroff"]["password_enc"]) == "pw1"
+    kept = clean_source({"type": "nfs", "name": "Z", "host": "10.0.0.2", "share": "/bkp",
+                         "poweroff": {"enabled": True, "command": "x"}}, sec, s)
+    assert kept["poweroff"]["password_enc"] == s["poweroff"]["password_enc"]

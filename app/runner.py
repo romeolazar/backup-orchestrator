@@ -10,7 +10,7 @@ import time
 import uuid
 from collections import deque
 
-from . import power, retention
+from . import archive, power, retention, schedule
 from .mounts import MountError
 from .validate import DESTRUCTIVE, SEMANTIC, interval_minutes
 
@@ -21,12 +21,16 @@ RCLONE_PROG = re.compile(r"([\d.]+\s*\S+) / ([\d.]+\s*\S+),\s*(\d+)%,\s*([\d.]+\
 RCLONE_FILE = re.compile(r"INFO\s+:\s+(.+?): (Copied|Moved|Deleted|Updated|Renamed)\b")
 RS_FILES = re.compile(r"Number of regular files transferred:\s*([\d,]+)")
 RS_SIZE = re.compile(r"Total transferred file size:\s*([\d,]+)")
+RS_TOTALF = re.compile(r"^Number of files:\s*([\d,]+)(?: \(reg: ([\d,]+))?")
+RS_TOTALSZ = re.compile(r"^Total file size:\s*([\d,]+) bytes")
+RS_SENT = re.compile(r"^sent ([\d,]+) bytes\s+received ([\d,]+) bytes\s+([\d,.]+) bytes/sec")
+RS_DEL = re.compile(r"^Number of deleted files:\s*([\d,]+)")
 RS_SKIP = ("Number of", "Total ", "sent ", "total size", "File list", "Literal", "Matched", "Last ", "building file")
 
 
-VERBS = {"backup": "Backing up", "snap": "Creating snapshot", "sync": "Syncing", "mirror": "Mirroring", "move": "Moving"}
+VERBS = {"backup": "Backing up", "snap": "Creating snapshot", "sync": "Syncing", "mirror": "Mirroring", "move": "Moving", "archive": "Archiving"}
 MODE_LABEL = {"backup": "Backup (incremental)", "snap": "Backup with snapshots", "sync": "Sync (one-way)",
-              "mirror": "Two-way mirror", "move": "Move / archive"}
+              "mirror": "Two-way mirror", "move": "Move old files", "archive": "Archive (tar.gz)"}
 PRESCAN = os.environ.get("BO_PRESCAN", "1") != "0"
 
 
@@ -79,6 +83,8 @@ class Transfer:
         self.bps = 0.0
         self.samples = deque()
         self.t0 = None
+        self.stats = {}       # totals reported by the engine (rsync --stats) or computed (archive)
+        self.free = None      # (free, total) bytes on the destination after the run
         self.errs = {}        # reason -> count (files rsync could not read or write)
         self.err_first = ""   # first affected folder, relative to its mount
         self.open_file = False
@@ -167,7 +173,18 @@ class Runner:
             "name": tr.profile["name"], "mode_label": MODE_LABEL.get(tr.profile["mode"], tr.profile["mode"]),
             "route": self.route(tr.profile), "summary": summary, "status": status, "started": tr.started,
             "ended": time.time(), "files": tr.files, "bytes": tr.bytes, "deleted": tr.deleted, "dry": tr.dry,
-            "manual": tr.manual, "woke": list(woke), "poweroff": list(off), "output_tail": "\n".join(output.splitlines()[-20:])})
+            "manual": tr.manual, "woke": list(woke), "poweroff": list(off), "output_tail": "\n".join(output.splitlines()[-20:]),
+            "stats": self._stats(tr), "dst_name": (self.store.get("sources", tr.profile["dst"]["source"]) or {}).get("name", "")})
+
+    @staticmethod
+    def _stats(tr):
+        st = dict(tr.stats)
+        st.setdefault("transferred", tr.files)
+        st["deleted"] = max(st.get("deleted", 0), tr.deleted)
+        st["failed"] = sum(tr.errs.values())
+        if tr.free:
+            st["free"], st["disk_total"] = tr.free
+        return st
 
     # ---- run -------------------------------------------------------
     def _src(self, sid):
@@ -210,6 +227,11 @@ class Runner:
                 raise RunError(f"Source folder does not exist: {p['src']['path']} on {src['name']}")
             os.makedirs(dst_dir, exist_ok=True)
             status, summary, output = self._execute(tr, src_dir, dst_dir)
+            try:
+                du = shutil.disk_usage(dst_dir)
+                tr.free = (du.free, du.total)
+            except OSError:
+                pass
         except (RunError, MountError) as e:
             status, summary = ("stopped" if tr.stopped else "error"), str(e)
             self.log.error(summary, name)
@@ -279,7 +301,7 @@ class Runner:
                 continue
             tr.phase = f"Powering off {s['name']}"
             try:
-                rc, out = power.run_poweroff(s)
+                rc, out = power.run_poweroff(s, password=self.store.secrets.dec(s["poweroff"].get("password_enc")))
                 if rc != 0:
                     self.log.error(f"{s['name']}: shutdown command failed: {out[:200]}", name)
                     continue
@@ -297,8 +319,7 @@ class Runner:
             self.log.info("Dry run finished. Review the output, then run the profile for real.", name)
         if status == "ok" and p["mode"] == "mirror" and not tr.dry:
             rt["bisync_init"] = True
-        mins = interval_minutes(p)
-        rt["next_run"] = time.time() + mins * 60 if mins and p.get("enabled", True) else None
+        rt["next_run"] = schedule.next_after(p, time.time()) if p.get("enabled", True) else None
         if self.store.get("profiles", p["id"]):
             self.store.patch_runtime("profiles", p["id"], **rt)
         level = {"ok": "info", "warn": "warn"}.get(status, "error")
@@ -324,6 +345,8 @@ class Runner:
 
         if mode == "snap":
             return self._snap(tr, s, dst_dir, ex)
+        if mode == "archive":
+            return self._archive(tr, src_dir, dst_dir, ex)
 
         if engine == "rsync":
             argv = list(self.RS_BASE) + [f"--exclude={x}" for x in ex]
@@ -389,6 +412,65 @@ class Runner:
                 self.log.info(f"Scan: {files} file(s), {human(nbytes)} to transfer", tr.profile["name"])
             tr.phase = tr.verb
         return self._exec(tr, [argv[0], "--info=name1,progress1,stats2"] + argv[1:])
+
+    def _archive(self, tr, src_dir, dst_dir, ex):
+        """Pack the source folder into a dated .tar.gz in the destination, then prune old archives."""
+        p, dry = tr.profile, tr.dry
+        prefix = p.get("prefix") or archive.slug(p["name"])
+        tr.phase = "Scanning"
+        entries, files, nbytes, fp = archive.scan(src_dir, ex)
+        tr.total_files, tr.total_bytes = files, nbytes
+        if not files:
+            return "warn", "The source folder has no files to archive", ""
+        if dry:
+            listing = "\n".join(f"{e[0]}{'/' if e[2] else ''}" for e in entries[:500])
+            return "ok", f"{files} file(s), {human(nbytes)} would be archived (dry run, nothing written)", listing
+        os.makedirs(dst_dir, exist_ok=True)
+        if p.get("skip_unchanged", True) and p.get("runtime", {}).get("archive_fp") == fp and archive.list_archives(dst_dir, prefix):
+            return "ok", "No changes since the last archive: nothing to do", ""
+        for old in [n for n in os.listdir(dst_dir) if n.startswith(".partial-" + prefix + "_")]:
+            os.remove(os.path.join(dst_dir, old))  # left by a crashed run
+        name = archive.unique_name(dst_dir, prefix)
+        part = os.path.join(dst_dir, ".partial-" + name)
+        tr.phase = tr.verb
+        last = [0.0]
+
+        def on_bytes(n):
+            tr.cur += n
+            now = time.time()
+            if now - last[0] >= 0.5:
+                last[0] = now
+                self._progress(tr)
+
+        def on_file():
+            tr.files_done += 1
+
+        try:
+            skipped = archive.create(src_dir, part, entries, on_bytes, on_file, lambda: tr.stopped)
+        except archive.Stopped:
+            if os.path.exists(part):
+                os.remove(part)
+            return "stopped", "Stopped by user", ""
+        except Exception:
+            if os.path.exists(part):
+                os.remove(part)
+            raise
+        final = os.path.join(dst_dir, name)
+        os.rename(part, final)
+        size = os.path.getsize(final)
+        tr.files, tr.bytes, tr.pct = files - len(skipped), size, 100
+        tr.stats.update(total_files=files, total_size=nbytes, transferred=files - len(skipped))
+        summary = f"{name}: {files - len(skipped)} file(s), {human(nbytes)} packed into {human(size)}"
+        tr.phase = "Removing old archives"
+        removed = archive.prune(dst_dir, prefix, int(p.get("keep", 14)), log=lambda m: self.log.info(m, p["name"]))
+        if removed:
+            summary += f", {len(removed)} old archive(s) removed"
+        if self.store.get("profiles", p["id"]):
+            self.store.patch_runtime("profiles", p["id"], archive_fp=fp)
+        if skipped:
+            self.log.warn(f"{len(skipped)} file(s) could not be read and were left out, for example {skipped[0]}", p["name"])
+            return "warn", f"{summary}; {len(skipped)} file(s) could not be read", "\n".join(skipped[:50])
+        return "ok", summary, ""
 
     def _snap(self, tr, src_slash, dst_root, ex):
         p, dry = tr.profile, tr.dry
@@ -494,6 +576,23 @@ class Runner:
         m = RS_FILES.search(line)
         if m:
             tr.files = int(m.group(1).replace(",", ""))
+            tr.stats["transferred"] = tr.files
+            return
+        m = RS_TOTALF.match(line)
+        if m:
+            tr.stats["total_files"] = int((m.group(2) or m.group(1)).replace(",", ""))
+            return
+        m = RS_TOTALSZ.match(line)
+        if m:
+            tr.stats["total_size"] = int(m.group(1).replace(",", ""))
+            return
+        m = RS_SENT.match(line)
+        if m:
+            tr.stats["speed"] = float(m.group(3).replace(",", ""))
+            return
+        m = RS_DEL.match(line)
+        if m:
+            tr.stats["deleted"] = int(m.group(1).replace(",", ""))
             return
         m = RS_SIZE.search(line)
         if m:
@@ -601,14 +700,13 @@ class Scheduler(threading.Thread):
     def tick(self):
         now = time.time()
         for p in self.store.all("profiles"):
-            mins = interval_minutes(p)
-            if not p.get("enabled", True) or not mins:
+            if not p.get("enabled", True) or p.get("interval", "off") == "off":
                 continue
             nxt = p.get("runtime", {}).get("next_run")
             if nxt is None:
-                self.store.patch_runtime("profiles", p["id"], next_run=now + mins * 60)
+                self.store.patch_runtime("profiles", p["id"], next_run=schedule.next_after(p, now))
                 continue
             if now >= nxt and not self.runner.is_active(p["id"]):
                 ok, _ = self.runner.start(p["id"], manual=False)
                 if not ok:  # skipped or failed to start: try again after one interval
-                    self.store.patch_runtime("profiles", p["id"], next_run=now + mins * 60)
+                    self.store.patch_runtime("profiles", p["id"], next_run=schedule.next_after(p, now))

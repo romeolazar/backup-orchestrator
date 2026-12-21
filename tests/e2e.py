@@ -1,7 +1,7 @@
-"""Smoke test against a running instance:  python3 tests/e2e.py http://localhost:8080 <smb-host> <smb-share> <user> <pass>"""
+"""Smoke test against a running instance:  python3 tests/e2e.py http://localhost:8787 <smb-host> <smb-share> <user> <pass>"""
 import json, sys, time, urllib.request
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080"
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787"
 
 
 def call(method, path, body=None):

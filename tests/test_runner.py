@@ -29,7 +29,7 @@ def env(tmp_path):
         body = {"name": f"{mode}-{engine}", "mode": mode, "engine": engine, "interval": "off",
                 "src": {"source": sa["id"], "path": "/"}, "dst": {"source": sb["id"], "path": "/out"}}
         body.update(kw)
-        p = clean_profile(body, {sa["id"], sb["id"]})
+        p = clean_profile(body, {sa["id"], sb["id"]}, {"mode": "move"} if mode == "move" else None)  # move: legacy profiles only
         store.put("profiles", p)
         return p
 

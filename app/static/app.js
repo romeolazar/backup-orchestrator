@@ -5,6 +5,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 const MODES = {
   backup: {
+    icon: "copy", tag: 'Copy new and changed files', summary: 'Copies new and changed files. Nothing is ever deleted in the destination.',
     label: "Backup (incremental)", engines: ["rsync", "rclone"],
     title: "Backup (incremental)",
     lines: [
@@ -14,6 +15,7 @@ const MODES = {
     ],
   },
   snap: {
+    icon: "layers", tag: 'Dated snapshots with retention', summary: 'Each run creates a dated, space-efficient snapshot. Old snapshots are pruned by your retention rule.',
     label: "Backup with snapshots", engines: ["rsync"],
     title: "Backup with snapshots",
     lines: [
@@ -24,6 +26,7 @@ const MODES = {
     ],
   },
   sync: {
+    icon: "sync", tag: 'Exact one-way copy', summary: 'Makes the destination an exact copy of the source, including deletions. The first run is a dry run.',
     label: "Sync (one-way)", engines: ["rsync", "rclone"],
     title: "Sync (one-way)",
     lines: [
@@ -34,6 +37,7 @@ const MODES = {
     ],
   },
   mirror: {
+    icon: "mirror", tag: 'Changes flow both ways', summary: 'Changes on either side are copied to the other, including deletions. The first run is a dry run.',
     label: "Two-way mirror", engines: ["rclone"],
     title: "Two-way mirror",
     lines: [
@@ -43,9 +47,24 @@ const MODES = {
       "The first run is a dry run. The first real run then builds a baseline by merging both sides without deleting anything.",
     ],
   },
+  archive: {
+    icon: "move", tag: "Dated tar.gz archives", summary: "Packs the source folder into one compressed .tar.gz file per run. Nothing in the source is changed or removed.",
+    label: "Archive", engines: ["tar"],
+    title: "Archive (tar.gz)",
+    lines: [
+      "Packs the whole source folder into one compressed file (.tar.gz) in the destination, named like Config-files_2026-12-21_030000.tar.gz.",
+      "Every run creates a new dated archive. The source is only read, never changed.",
+      "Keeps the newest N archives and removes older ones. Only archives made by this profile are ever removed. Set 0 to keep everything.",
+      "If nothing changed since the last archive, the run is skipped (you can turn this off).",
+      "Ideal for configuration files and small folders. For big media libraries use Backup or Snapshots.",
+      "To restore, extract with: tar -xzf <archive>.tar.gz",
+    ],
+  },
   move: {
-    label: "Move / archive", engines: ["rsync", "rclone"],
-    title: "Move / archive",
+    legacy: true,
+    icon: "move", tag: 'Old profiles only', summary: 'Moves files older than the chosen age to the destination, then removes them from the source. The first run is a dry run.',
+    label: "Move old files", engines: ["rsync", "rclone"],
+    title: "Move old files",
     lines: [
       "Copies files older than the chosen age from the source to the destination.",
       "Each file is deleted from the source only after it was transferred successfully. With 'Verify with checksums' on, files are compared by checksum instead of size and time.",
@@ -68,6 +87,14 @@ const IC = {
   play: '<path d="M6 4l14 8-14 8z"/>',
   flask: '<path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3"/><path d="M7.5 15h9"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+  copy: '<rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  layers: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/>',
+  sync: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  mirror: '<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>',
+  move: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  arrow: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>',
   smb: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>',
   nfs: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   local: '<path d="M22 12H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/><path d="M6 16h.01M10 16h.01"/>',
@@ -158,7 +185,7 @@ function renderTransfers() {
     const stats = [t.done, files, t.speed, t.eta && "ETA " + t.eta].filter(Boolean).join(" · ");
     return `<div class="card">
       <div class="split"><div><h3 style="font:600 16px Inter,sans-serif">${esc(t.name)} ${t.dry ? '<span class="badge b-warn">dry run</span>' : ""}</h3>
-        <div class="mono small" style="margin-top:4px;color:var(--ink2)">${esc(t.route)} · ${esc(t.engine)}</div></div>
+        <div class="mono small" style="margin-top:4px;color:var(--ink2)">${esc(t.route)} · ${esc(t.engine === "tar" ? "tar.gz" : t.engine)}</div></div>
         <button class="btn sm danger" data-act="stop" data-id="${t.id}">${svg("stop", 14)}Stop</button></div>
       <div><div class="split" style="font-weight:600;margin-bottom:6px"><span>${esc(t.phase)}</span><span class="eta">${t.pct == null ? "" : t.pct + "%"}</span></div>
         <div class="track" style="height:10px" role="progressbar" aria-label="${esc(t.phase)}" ${t.pct == null ? "" : `aria-valuemin="0" aria-valuemax="100" aria-valuenow="${t.pct}"`}><div class="fill ${t.pct == null ? "indet" : ""}" style="width:${w}%"></div></div></div>
@@ -178,14 +205,14 @@ function lastRunBadge(p) {
 function renderProfiles() {
   if (!S.profiles.length) return `<div class="empty">No profiles yet. A profile says what to copy from one source to another, and when.</div>`;
   const rows = S.profiles.map((p) => {
-    const auto = p.interval === "off" ? "Manual only" : p.interval === "custom" ? `Every ${p.custom_minutes} min` : INTERVAL_LABEL[p.interval];
+    const auto = p.interval === "schedule" ? p.schedule_text : p.interval === "off" ? "Manual only" : p.interval === "custom" ? `Every ${p.custom_minutes} min` : INTERVAL_LABEL[p.interval];
     const next = p.enabled && p.next_run && !p.active ? `<div class="small mute">next ${inTime(p.next_run)}</div>` : "";
     const warn = p.needs_dry_run ? `<div class="small" style="color:var(--warn-fg)">Run a dry run first</div>` : "";
     return `<tr>
       <td style="font-weight:600">${esc(p.name)}${warn}</td>
-      <td><span class="badge b-run">${esc(MODES[p.mode].label)}</span></td>
+      <td><span class="badge b-run mtype">${svg(MODES[p.mode].icon, 14)}${esc(MODES[p.mode].label)}</span></td>
       <td class="mono small" style="line-height:1.6">${esc(p.route).replace(" → ", "<br>→ ").replace(" ⇄ ", "<br>⇄ ")}</td>
-      <td>${esc(p.mode === "mirror" ? "rclone bisync" : p.engine)}</td>
+      <td>${esc(p.mode === "mirror" ? "rclone bisync" : p.engine === "tar" ? "tar.gz" : p.engine)}</td>
       <td>${esc(auto)}${next}</td>
       <td>${lastRunBadge(p)}</td>
       <td><label class="switch" title="Automatic runs"><input type="checkbox" data-act="toggle" data-id="${p.id}" ${p.enabled ? "checked" : ""} aria-label="Enable ${esc(p.name)}"><i></i></label></td>
@@ -233,7 +260,7 @@ async function renderLogs() {
   if (lastHtml.lv !== lv) { lastHtml.lv = lv; $("#logLevels").innerHTML = lv; }
 }
 async function refresh() {
-  try { S = await api("GET", "/api/state"); $("#ver").textContent = "v" + S.version; applyAppearance(); render(); await renderLogs(); } catch (e) { $("#summary").textContent = "Cannot reach the server: " + e.message; }
+  try { S = await api("GET", "/api/state"); $("#ver").textContent = "v" + S.version; applyAppearance(); render(); await renderLogs(); await renderHistory(); } catch (e) { $("#summary").textContent = "Cannot reach the server: " + e.message; }
 }
 
 // ---------- source dialog ----------
@@ -260,6 +287,7 @@ function openSource(id) {
   $("#s_wol").checked = !!(s.wol && s.wol.enabled); $("#s_mac").value = (s.wol && s.wol.mac) || ""; $("#s_bc").value = (s.wol && s.wol.broadcast) || "";
   $("#s_bt").value = (s.wol && s.wol.timeout) || 300; $("#s_delay").value = s.wol && s.wol.delay != null ? s.wol.delay : 10;
   $("#s_po").checked = !!(s.poweroff && s.poweroff.enabled); $("#s_cmd").value = (s.poweroff && s.poweroff.command) || "";
+  $("#s_popass").value = ""; $("#s_popass").placeholder = s.poweroff && s.poweroff.has_password ? "Saved (leave empty to keep)" : "";
   $("#sshKey").hidden = true; srcMsg("");
   $("#srcDel").hidden = !editSrc;
   showSrcType(s.type);
@@ -270,7 +298,7 @@ function srcBody() {
     username: $("#s_user").value, password: $("#s_pass").value, domain: $("#s_domain").value,
     version: srcType === "nfs" ? $("#s_nfsv").value : $("#s_smbv").value, options: $("#s_opts").value,
     wol: { enabled: $("#s_wol").checked, mac: $("#s_mac").value, broadcast: $("#s_bc").value, timeout: $("#s_bt").value, delay: $("#s_delay").value },
-    poweroff: { enabled: $("#s_po").checked, command: $("#s_cmd").value } };
+    poweroff: { enabled: $("#s_po").checked, command: $("#s_cmd").value, password: $("#s_popass").value } };
   if (editSrc) b.id = editSrc.id;
   return b;
 }
@@ -289,21 +317,48 @@ async function testSourceForm(wake) {
 let editProf = null, profMode = "backup";
 function renderModeUi() {
   const m = MODES[profMode];
-  $$("#p_modes button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === profMode));
-  $("#modeDesc").innerHTML = `<strong>${esc(m.title)}</strong><ul>${m.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
+  $$("#p_modes .tile").forEach((b) => b.setAttribute("aria-checked", b.dataset.mode === profMode));
+  $("#modeDesc").textContent = m.summary;
+  $("#routeArrow").innerHTML = svg(profMode === "mirror" ? "mirror" : "arrow", 26);
   const cur = $("#p_engine").value;
-  $("#p_engine").innerHTML = m.engines.map((e) => `<option value="${e}">${profMode === "mirror" ? "rclone bisync" : e}</option>`).join("");
+  $("#p_engine").innerHTML = m.engines.map((e) => `<option value="${e}">${profMode === "mirror" ? "rclone bisync" : e === "tar" ? "tar.gz (built in)" : e}</option>`).join("");
   $("#p_engine").value = m.engines.includes(cur) ? cur : m.engines[0];
   $("#p_engine").disabled = m.engines.length === 1;
   $("#p_src_l").textContent = profMode === "mirror" ? "Side A" : "From";
   $("#p_dst_l").textContent = profMode === "mirror" ? "Side B" : "To";
+  $("#f_archive").hidden = profMode !== "archive";
+  const mv = $('#p_modes [data-mode="move"]'); if (mv) mv.hidden = profMode !== "move";
   $("#f_snap").hidden = profMode !== "snap"; $("#f_mirror").hidden = profMode !== "mirror"; $("#f_move").hidden = profMode !== "move";
-  $("#f_custom").hidden = $("#p_interval").value !== "custom";
+  showSched();
+}
+const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+$("#sc_wd").innerHTML = WD.map((d, i) => `<button type="button" class="chip" data-wd="${i}" aria-pressed="false">${d}</button>`).join("");
+function schedBody() {
+  return { kind: $("#sc_kind").value, time: $("#sc_time").value, weekdays: $$("#sc_wd .chip").filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => +b.dataset.wd),
+    every: $("#sc_every").value, dom: $("#sc_dom").value, cron: $("#sc_cron").value };
+}
+function showSched() {
+  const iv = $("#p_interval").value, k = $("#sc_kind").value;
+  $("#f_custom").hidden = iv !== "custom"; $("#f_sched").hidden = iv !== "schedule";
+  $("#f_sc_time").hidden = k === "cron"; $("#f_sc_weekly").hidden = k !== "weekly"; $("#f_sc_days").hidden = k !== "days";
+  $("#f_sc_monthly").hidden = k !== "monthly"; $("#f_sc_cron").hidden = k !== "cron";
+  if (iv === "schedule") previewSched();
+}
+let prevTimer;
+function previewSched() {
+  clearTimeout(prevTimer);
+  prevTimer = setTimeout(async () => {
+    const el = $("#sc_preview");
+    try {
+      const r = await api("POST", "/api/schedule/preview", { schedule: schedBody() });
+      el.className = "preview"; el.innerHTML = `<b>${esc(r.text)}</b><br>Next runs: ${r.runs.map(esc).join(" · ")}<br><span class="mute">Server time zone: ${esc(r.timezone)}</span>`;
+    } catch (e) { el.className = "preview err"; el.textContent = e.message; }
+  }, 250);
 }
 function openProfile(id) {
   if (!S.sources.length) { toast("Add a repository first."); return; }
   editProf = id ? S.profiles.find((p) => p.id === id) : null;
-  const p = editProf || { mode: "backup", engine: "rsync", src: { path: "/" }, dst: { path: "/" }, interval: "15", custom_minutes: 45, enabled: true, retention: { daily: 7, weekly: 4, monthly: 6 }, conflict: "newer", older_than_days: 90, verify: true, excludes: [] };
+  const p = editProf || { mode: "backup", engine: "rsync", src: { path: "/" }, dst: { path: "/" }, interval: "15", custom_minutes: 45, schedule: null, enabled: true, retention: { daily: 7, weekly: 4, monthly: 6 }, conflict: "newer", older_than_days: 90, verify: true, excludes: [] };
   $("#profTitle").textContent = editProf ? "Edit profile" : "New profile";
   const opts = S.sources.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
   $("#p_src").innerHTML = opts; $("#p_dst").innerHTML = opts;
@@ -311,8 +366,12 @@ function openProfile(id) {
   $("#p_dst").value = p.dst.source || (S.sources[1] || S.sources[0]).id;
   $("#p_name").value = p.name || ""; $("#p_srcpath").value = p.src.path; $("#p_dstpath").value = p.dst.path;
   $("#p_interval").value = p.interval; $("#p_custom").value = p.custom_minutes;
+  const sc = p.schedule || { kind: "weekly", time: "03:00", weekdays: [5], every: 2, dom: 1, cron: "0 3 * * 6" };
+  $("#sc_kind").value = sc.kind; $("#sc_time").value = sc.time || "03:00"; $("#sc_every").value = sc.every || 2; $("#sc_dom").value = sc.dom || 1; $("#sc_cron").value = sc.cron || "0 3 * * 6";
+  $$("#sc_wd .chip").forEach((b) => b.setAttribute("aria-pressed", String((sc.weekdays || [5]).includes(+b.dataset.wd))));
   $("#p_rd").value = p.retention.daily; $("#p_rw").value = p.retention.weekly; $("#p_rm").value = p.retention.monthly;
   $("#p_conflict").value = p.conflict; $("#p_age").value = String(p.older_than_days); $("#p_verify").checked = p.verify;
+  $("#p_keep").value = p.keep != null ? p.keep : 14; $("#p_skipun").checked = p.skip_unchanged !== false;
   $("#p_ex").value = (p.excludes || []).join(", "); $("#p_enabled").checked = p.enabled; $("#p_notify").checked = p.notify !== false;
   profMode = p.mode; $("#p_engine").innerHTML = `<option value="${p.engine}">${p.engine}</option>`; $("#p_engine").value = p.engine;
   $("#profDel").hidden = !editProf; $("#profMsg").hidden = true;
@@ -321,10 +380,11 @@ function openProfile(id) {
 async function saveProfile() {
   const body = { name: $("#p_name").value, mode: profMode, engine: $("#p_engine").value,
     src: { source: $("#p_src").value, path: $("#p_srcpath").value }, dst: { source: $("#p_dst").value, path: $("#p_dstpath").value },
-    interval: $("#p_interval").value, custom_minutes: $("#p_custom").value,
+    interval: $("#p_interval").value, custom_minutes: $("#p_custom").value, schedule: $("#p_interval").value === "schedule" ? schedBody() : null,
     retention: { daily: $("#p_rd").value, weekly: $("#p_rw").value, monthly: $("#p_rm").value },
     conflict: $("#p_conflict").value, older_than_days: $("#p_age").value, verify: $("#p_verify").checked,
-    excludes: $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean), enabled: $("#p_enabled").checked, notify: $("#p_notify").checked };
+    excludes: $("#p_ex").value.split(",").map((x) => x.trim()).filter(Boolean), enabled: $("#p_enabled").checked, notify: $("#p_notify").checked,
+    keep: $("#p_keep").value, skip_unchanged: $("#p_skipun").checked };
   try {
     if (editProf) await api("PUT", "/api/profiles/" + editProf.id, body); else await api("POST", "/api/profiles", body);
     $("#profDlg").close(); refresh();
@@ -411,6 +471,64 @@ document.addEventListener("click", (e) => {
   });
 });
 
+// ---------- info bubbles ----------
+const pop = document.createElement("div");
+pop.className = "pop"; pop.hidden = true; pop.setAttribute("role", "tooltip");
+function infoHtml(k) {
+  if (k === "mode") { const m = MODES[profMode]; return `<strong>${esc(m.title)}</strong><ul>${m.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`; }
+  const t = {
+    repos: "Repositories are the places your data lives: SMB shares, NFS exports and folders on the Docker host. Profiles copy data between them.",
+    profiles: "A profile says what to copy from one repository to another, with which method, and when it runs.",
+    history: "Every run is recorded here, scheduled or manual. Click the file icon to read the full output of a run.",
+    when: `Intervals repeat a fixed time after the previous run. A schedule starts at fixed days and times in the server time zone (${S.timezone || "UTC"}). If the container was off at that time, the run starts once when it is back.`,
+  }[k] || "";
+  return `<p>${esc(t)}</p>`;
+}
+function hideInfo() { pop.hidden = true; pop._btn = null; }
+function showInfo(btn) {
+  if (!pop.hidden && pop._btn === btn) { hideInfo(); return; }
+  pop.innerHTML = infoHtml(btn.dataset.info);
+  (btn.closest("dialog") || document.body).append(pop);
+  pop.hidden = false; pop._btn = btn;
+  const r = btn.getBoundingClientRect();
+  pop.style.left = Math.max(12, Math.min(r.left, innerWidth - pop.offsetWidth - 12)) + "px";
+  let top = r.bottom + 8;
+  if (top + pop.offsetHeight > innerHeight - 12) top = Math.max(12, r.top - pop.offsetHeight - 8);
+  pop.style.top = top + "px";
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".info");
+  if (b) { showInfo(b); return; }
+  if (!e.target.closest(".pop")) hideInfo();
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideInfo(); });
+
+// ---------- history ----------
+let histLimit = 50, histProfile = "";
+const dur = (a, b) => { const s = Math.max(0, Math.round(b - a)); return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`; };
+async function renderHistory() {
+  const q = new URLSearchParams({ limit: String(histLimit) });
+  if (histProfile) q.set("profile", histProfile);
+  const runs = await api("GET", "/api/runs?" + q);
+  const rows = runs.map((r) => {
+    const cls = { ok: "ok", warn: "warn", error: "err", stopped: "idle" }[r.status] || "idle";
+    const word = { ok: "OK", warn: "Warning", error: "Failed", stopped: "Stopped" }[r.status] || r.status;
+    return `<tr><td class="small" style="white-space:nowrap">${new Date(r.started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td>
+      <td style="font-weight:600">${esc(r.profile_name)}</td>
+      <td><span class="badge b-${cls}">${word}${r.dry ? " (dry run)" : ""}</span></td>
+      <td class="small" style="min-width:220px">${esc(r.summary)}</td>
+      <td class="small" style="white-space:nowrap">${dur(r.started, r.ended)}</td>
+      <td class="small mute">${r.manual ? "Manual" : "Schedule"}</td>
+      <td>${ibtn("run-output", r.id, "file", "Show output")}</td></tr>`;
+  }).join("");
+  setHtml("#history", runs.length ? `<table><thead><tr><th>Started</th><th>Profile</th><th>Result</th><th>Summary</th><th>Duration</th><th>Trigger</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">No runs yet.</div>`);
+  $("#histMore").hidden = !(runs.length >= histLimit && histLimit < 200);
+  const opts = `<option value="">All profiles</option>` + S.profiles.map((p) => `<option value="${p.id}" ${p.id === histProfile ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+  if (lastHtml.histopts !== opts) { lastHtml.histopts = opts; $("#histProfile").innerHTML = opts; }
+}
+$("#histProfile").addEventListener("change", (e) => { histProfile = e.target.value; histLimit = 50; renderHistory(); });
+$("#histMore").addEventListener("click", () => { histLimit += 50; renderHistory(); });
+
 // ---------- events ----------
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-act],[data-close],[data-type],[data-mode]");
@@ -451,7 +569,6 @@ $("#repoAll").addEventListener("click", () => {
   saveCollapsed(); render();
 });
 $("#logProfile").addEventListener("change", (e) => { logProfile = e.target.value; renderLogs(); });
-$("#p_interval").addEventListener("change", renderModeUi);
 $("#s_wol").addEventListener("change", () => showSrcType(srcType));
 $("#s_po").addEventListener("change", () => showSrcType(srcType));
 $("#srcSave").addEventListener("click", saveSource);
@@ -469,15 +586,18 @@ $("#profDel").addEventListener("click", async () => {
 $("#sshKeyBtn").addEventListener("click", async () => {
   try { const k = await api("GET", "/api/ssh-key"); const pre = $("#sshKey"); pre.hidden = false; pre.textContent = k.public_key + "\n\nPrivate key path in the container: " + k.private_key_path; } catch (e) { srcMsg(e.message, false); }
 });
-const THEME_NEXT = { system: "light", light: "dark", dark: "system" };
 const THEME_ICON = { system: "monitor", light: "sun", dark: "moon" };
-const THEME_NAME = { system: "Follow the system", light: "Light", dark: "Dark" };
-function paintTheme() {
-  const p = BOTheme.pref(), b = $("#themeBtn");
-  b.innerHTML = svg(THEME_ICON[p]);
-  b.title = `Theme: ${THEME_NAME[p]}. Click for ${THEME_NAME[THEME_NEXT[p]]}.`; b.setAttribute("aria-label", b.title);
+const THEME_NAME = { system: "System", light: "Light", dark: "Dark" };
+function paintThemeSeg() {
+  const p = BOTheme.pref();
+  $("#themeSeg").innerHTML = Object.keys(THEME_NAME).map((k) => `<button type="button" role="radio" data-theme="${k}" aria-checked="${p === k}">${svg(THEME_ICON[k], 16)}${THEME_NAME[k]}</button>`).join("");
 }
-$("#themeBtn").addEventListener("click", () => { BOTheme.setPref(THEME_NEXT[BOTheme.pref()]); paintTheme(); });
+$("#themeSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-theme]"); if (b) { BOTheme.setPref(b.dataset.theme); paintThemeSeg(); } });
+function showTab(t) {
+  $$("#setDlg .tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
+  $("#tab_appearance").hidden = t !== "appearance"; $("#tab_notifications").hidden = t !== "notifications";
+}
+$("#setDlg .tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
 $("#settingsBtn").innerHTML = svg("gear");
 
 // ---------- settings ----------
@@ -497,7 +617,7 @@ function paintSwatches() {
 function setMsg(id, text, ok) { const m = $(id); m.hidden = !text; m.textContent = text || ""; m.className = "msg " + (ok ? "ok" : "err"); }
 function openSettings() {
   const c = S.settings; if (!c) return;
-  accentSel = c.appearance.accent; paintSwatches();
+  accentSel = c.appearance.accent; paintSwatches(); paintThemeSeg(); showTab("appearance");
   $("#st_neutral").checked = c.appearance.neutral_title;
   $("#evGrid").innerHTML = EVENTS.map(([k, t]) => `<label class="chk"><input type="checkbox" data-ev="${k}" ${c.events[k] ? "checked" : ""}> ${t}</label>`).join("");
   $("#st_dry").checked = c.dry_runs;
@@ -545,7 +665,11 @@ $("#tgFind").addEventListener("click", () => openList("Chats that wrote to the b
   (v) => { $("#tg_chat").value = v; }));
 $("#em_sec").addEventListener("change", () => { const v = $("#em_sec").value; $("#em_port").value = v === "ssl" ? 465 : v === "none" ? 25 : 587; });
 
-$("#p_modes").innerHTML = Object.entries(MODES).map(([k, m]) => `<button class="btn" type="button" data-mode="${k}">${esc(m.label)}</button>`).join("");
-paintTheme();
+$("#p_modes").innerHTML = Object.entries(MODES).map(([k, m]) => `<button class="tile" type="button" role="radio" data-mode="${k}" aria-checked="false"${m.legacy ? " hidden" : ""}><span class="ti">${svg(m.icon, 20)}</span><b>${esc(m.label)}</b><small>${esc(m.tag)}</small></button>`).join("");
+$("#profX").innerHTML = svg("x", 18); $("#setX").innerHTML = svg("x", 18);
+$("#p_interval").addEventListener("change", showSched);
+$("#sc_kind").addEventListener("change", showSched);
+["#sc_time", "#sc_every", "#sc_dom", "#sc_cron"].forEach((i) => $(i).addEventListener("input", previewSched));
+$("#sc_wd").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (!b) return; b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")); previewSched(); });
 refresh();
 setInterval(refresh, 2000);

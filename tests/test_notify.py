@@ -86,6 +86,9 @@ def test_run_sends_events_and_exact_progress(tmp_path):
     assert seen["total"] == 600_000 and seen["files"] == 3 and seen["phase"] == "Backing up"
     assert [k for k, _ in sent][0] == "start" and sent[-1][0] == "ok"
     assert sent[-1][1]["files"] == 3
+    st = sent[-1][1]["stats"]
+    assert st["total_files"] == 3 and st["transferred"] == 3 and st["free"] > 0 and st["disk_total"] >= st["free"]
+    assert "Total files" in telegram_text("ok", sent[-1][1]) and "free space" in telegram_text("ok", sent[-1][1])
 
 
 def test_rsync_permission_errors_are_summarised(tmp_path):
@@ -98,3 +101,30 @@ def test_rsync_permission_errors_are_summarised(tmp_path):
     status, summary, _ = runner._result(tr, "rsync", 23, "")
     assert status == "warn" and "2 file(s) failed: Permission denied" in summary
     assert "/videography/videos/2025/12" in summary and "permissions" in summary
+
+
+def test_stats_show_up_in_messages():
+    st = {"total_size": 3 * 1024 ** 4, "total_files": 6579, "transferred": 472, "deleted": 5, "failed": 2,
+          "speed": 70e6, "free": 2 * 1024 ** 4, "disk_total": 8 * 1024 ** 4}
+    t = telegram_text("ok", ctx(stats=st, dst_name="zyxel"))
+    for needle in ("Total source size:</b> 3.0 TB", "Total files:</b> 6,579", "Transferred:</b> 472", "Deleted:</b> 5",
+                   "Failed:</b> 2", "Data sent:</b> 5.0 GB", "Speed:</b> 66.8 MB/s", "Duration:</b>", "zyxel free space:</b> 2.0 TB (75% used)"):
+        assert needle in t, needle
+    _, htm, txt = email_parts("ok", ctx(stats=st, dst_name="zyxel"))
+    assert "zyxel free space" in htm and "Total files" in htm and "6,579" in txt
+    assert "Total files" not in telegram_text("ok", ctx(stats={}))
+
+
+def test_rsync_stats_are_parsed(tmp_path):
+    from app.runner import Transfer
+    store = Store(str(tmp_path))
+    runner = Runner(store, Mounts(store), LogBuf(), RunDB(str(tmp_path)))
+    tr = Transfer({"name": "p", "mode": "sync", "engine": "rsync"}, False, True)
+    for line in ["Number of files: 6,579 (reg: 6,266, dir: 313)", "Number of deleted files: 1,762 (reg: 1,757, dir: 5)",
+                 "Number of regular files transferred: 472", "Total file size: 1,177,938,055,714 bytes",
+                 "Total transferred file size: 147,079,760,556 bytes",
+                 "sent 147,115,870,315 bytes  received 60,310 bytes  73,283,153.49 bytes/sec"]:
+        runner._parse(tr, line)
+    st = runner._stats(tr)
+    assert st["total_files"] == 6266 and st["deleted"] == 1762 and st["transferred"] == 472
+    assert st["total_size"] == 1177938055714 and abs(st["speed"] - 73283153.49) < 1 and tr.bytes == 147079760556

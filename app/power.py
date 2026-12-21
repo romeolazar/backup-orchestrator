@@ -1,4 +1,5 @@
 """Reachability checks, Wake-on-LAN and remote power-off."""
+import os
 import socket
 import subprocess
 import time
@@ -49,6 +50,10 @@ def wait_for(src, timeout, stop=lambda: False, up=True, interval=3.0):
     return False
 
 
-def run_poweroff(src, timeout=90):
-    r = subprocess.run(src["poweroff"]["command"], shell=True, capture_output=True, text=True, timeout=timeout)
+def run_poweroff(src, timeout=90, password=""):
+    """Run the shutdown command. A saved password is passed as $SSHPASS, for `sshpass -e ssh ...`."""
+    env = dict(os.environ)
+    if password:
+        env["SSHPASS"] = password
+    r = subprocess.run(src["poweroff"]["command"], shell=True, capture_output=True, text=True, timeout=timeout, env=env)
     return r.returncode, (r.stdout + r.stderr).strip()

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Backup Orchestrator</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" id="favicon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
@@ -14,11 +14,10 @@
 
 <header class="top">
   <div class="brand">
-    <img src="icon.svg" width="52" height="52" alt="">
+    <span class="logo" data-logo aria-hidden="true"></span>
     <div><h1>Backup Orchestrator</h1><p class="sub" id="summary">Loading…</p></div>
   </div>
   <div class="row">
-    <button class="ibtn" id="themeBtn" type="button"></button>
     <button class="ibtn" id="settingsBtn" type="button" title="Settings" aria-label="Settings"></button>
     <button class="btn pri" type="button" data-act="add-source">+ Add repository</button>
   </div>
@@ -26,7 +25,7 @@
 
 <section>
   <div class="sec">
-    <div><h2>Repositories</h2><span class="hint">SMB shares, NFS exports and folders on the Docker host</span></div>
+    <div><h2>Repositories</h2><button class="info" type="button" data-info="repos" aria-label="About repositories">i</button></div>
     <button class="ibtn" id="repoAll" type="button"></button>
   </div>
   <div id="sources" class="grid repos"></div>
@@ -39,10 +38,19 @@
 
 <section>
   <div class="sec">
-    <div><h2>Profiles</h2><span class="hint">What to copy, in which direction, and when</span></div>
+    <div><h2>Profiles</h2><button class="info" type="button" data-info="profiles" aria-label="About profiles">i</button></div>
     <button class="btn" type="button" data-act="add-profile">+ New profile</button>
   </div>
   <div class="card flush"><div class="scroll" id="profiles"></div></div>
+</section>
+
+<section>
+  <div class="sec">
+    <div><h2>History</h2><button class="info" type="button" data-info="history" aria-label="About history">i</button></div>
+    <select id="histProfile" aria-label="Filter history by profile" style="width:auto;min-height:36px"></select>
+  </div>
+  <div class="card flush"><div class="scroll" id="history"></div></div>
+  <div class="row" style="justify-content:center;margin-top:12px"><button class="btn sm" id="histMore" type="button" hidden>Show more</button></div>
 </section>
 
 <section>
@@ -92,6 +100,9 @@
     </div>
     <label class="chk"><span class="switch"><input type="checkbox" id="s_po"><i></i></span> Power off after the job, but only if the job woke it</label>
     <div id="poFields"><label class="l" for="s_cmd">Shutdown command</label><input type="text" id="s_cmd" class="mono" placeholder="ssh -i /data/ssh/id_ed25519 -o StrictHostKeyChecking=accept-new admin@10.0.10.20 'sudo poweroff'">
+      <label class="l" for="s_popass" style="margin-top:10px">SSH password (optional)</label>
+      <input type="password" id="s_popass" autocomplete="new-password">
+      <p class="mute small" style="margin-top:6px">With a password, start the command with <span class="mono">sshpass -e</span>, for example <span class="mono">sshpass -e ssh -o StrictHostKeyChecking=no root@10.0.10.20 /sbin/poweroff</span>. The password is stored encrypted and never shown in the command or the logs. A key is safer when the NAS allows it.</p>
       <div class="row" style="margin-top:8px"><button class="btn sm" type="button" id="sshKeyBtn">Show SSH public key</button><span class="mute small">Add it to authorized_keys of the user on the NAS.</span></div>
       <pre id="sshKey" hidden></pre></div>
   </div>
@@ -104,88 +115,146 @@
 </form></dialog>
 
 <!-- PROFILE DIALOG -->
-<dialog id="profDlg"><form method="dialog" class="dlg" id="profForm" onsubmit="return false">
-  <h3 id="profTitle">New profile</h3>
-  <div class="fields">
+<dialog id="profDlg" class="big"><form method="dialog" class="dlg pdlg" id="profForm" onsubmit="return false">
+  <div class="dhead"><h3 id="profTitle">New profile</h3><button class="ibtn sm" type="button" data-close aria-label="Close" id="profX"></button></div>
+
+  <section class="blk">
+    <div class="bt"><span class="num">1</span><h4>What to do</h4><button class="info" type="button" data-info="mode" aria-label="About this profile type">i</button></div>
     <div><label class="l" for="p_name">Name</label><input type="text" id="p_name" placeholder="Documents to NAS-B"></div>
-    <div class="wide"><span class="l">Profile type</span><div class="row" id="p_modes"></div></div>
-  </div>
-  <div class="desc" id="modeDesc"></div>
-  <div class="fields">
-    <div><label class="l" for="p_src" id="p_src_l">From</label><select id="p_src"></select>
-      <div class="inrow" style="margin-top:10px"><input type="text" id="p_srcpath" class="mono" aria-label="Source folder" value="/"><button class="btn" type="button" data-browse="src">Browse…</button></div></div>
-    <div><label class="l" for="p_dst" id="p_dst_l">To</label><select id="p_dst"></select>
-      <div class="inrow" style="margin-top:10px"><input type="text" id="p_dstpath" class="mono" aria-label="Destination folder" value="/"><button class="btn" type="button" data-browse="dst">Browse…</button></div></div>
-  </div>
-  <div class="fields">
-    <div><label class="l" for="p_engine">Engine</label><select id="p_engine"></select></div>
-    <div><label class="l" for="p_interval">Transfer new and changed files</label><select id="p_interval">
-      <option value="5">Every 5 minutes</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option>
-      <option value="60">Every 60 minutes</option><option value="120">Every 120 minutes</option><option value="custom">Custom…</option><option value="off">Manual only</option></select></div>
-    <div id="f_custom"><label class="l" for="p_custom">Every (minutes)</label><input type="number" id="p_custom" min="1" value="45"></div>
-  </div>
-  <div class="fields" id="f_snap">
-    <div><label class="l" for="p_rd">Keep daily</label><input type="number" id="p_rd" min="0" value="7"></div>
-    <div><label class="l" for="p_rw">Keep weekly</label><input type="number" id="p_rw" min="0" value="4"></div>
-    <div><label class="l" for="p_rm">Keep monthly</label><input type="number" id="p_rm" min="0" value="6"></div>
-  </div>
-  <div class="fields" id="f_mirror"><div><label class="l" for="p_conflict">If both sides changed the same file</label><select id="p_conflict">
-    <option value="newer">Keep the newer one</option><option value="a">Side A wins</option><option value="b">Side B wins</option></select></div></div>
-  <div class="fields" id="f_move">
-    <div><label class="l" for="p_age">Move files older than</label><select id="p_age"><option value="7">7 days</option><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></div>
-    <div><span class="l">Safety</span><label class="chk"><input type="checkbox" id="p_verify" checked> Verify with checksums</label></div>
-  </div>
-  <div class="fields">
-    <div class="wide"><label class="l" for="p_ex">Exclude patterns (comma separated)</label><input type="text" id="p_ex" class="mono" placeholder="*.tmp, .DS_Store, @eaDir"></div>
-    <div><span class="l">Automatic runs</span><label class="chk"><input type="checkbox" id="p_enabled" checked> Enabled</label></div>
-    <div><span class="l">Notifications</span><label class="chk"><input type="checkbox" id="p_notify" checked> Send for this profile</label></div>
-  </div>
+    <div><span class="l">Type</span><div class="tiles" id="p_modes" role="radiogroup" aria-label="Profile type"></div></div>
+    <p class="tagline" id="modeDesc"></p>
+  </section>
+
+  <section class="blk">
+    <div class="bt"><span class="num">2</span><h4>Where</h4></div>
+    <div class="route">
+      <div class="end">
+        <label class="l" for="p_src" id="p_src_l">From</label><select id="p_src"></select>
+        <div class="inrow"><input type="text" id="p_srcpath" class="mono" aria-label="Source folder" value="/"><button class="btn" type="button" data-browse="src">Browse…</button></div>
+      </div>
+      <div class="arrow" id="routeArrow" aria-hidden="true"></div>
+      <div class="end">
+        <label class="l" for="p_dst" id="p_dst_l">To</label><select id="p_dst"></select>
+        <div class="inrow"><input type="text" id="p_dstpath" class="mono" aria-label="Destination folder" value="/"><button class="btn" type="button" data-browse="dst">Browse…</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="blk">
+    <div class="bt"><span class="num">3</span><h4>When</h4><button class="info" type="button" data-info="when" aria-label="About scheduling">i</button></div>
+    <div class="fields">
+      <div><label class="l" for="p_interval">Run</label><select id="p_interval">
+        <option value="off">Manual only</option>
+        <option value="5">Every 5 minutes</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option>
+        <option value="60">Every 60 minutes</option><option value="120">Every 120 minutes</option><option value="custom">Every … minutes</option>
+        <option value="schedule">On a schedule (day and time)</option></select></div>
+      <div id="f_custom"><label class="l" for="p_custom">Every (minutes)</label><input type="number" id="p_custom" min="1" value="45"></div>
+    </div>
+    <div id="f_sched" class="sched">
+      <div class="fields">
+        <div><label class="l" for="sc_kind">Repeat</label><select id="sc_kind">
+          <option value="daily">Every day</option><option value="weekly">On chosen weekdays</option><option value="days">Every N days</option>
+          <option value="monthly">Once a month</option><option value="cron">Cron expression (advanced)</option></select></div>
+        <div id="f_sc_time"><label class="l" for="sc_time">At</label><input type="time" id="sc_time" value="03:00"></div>
+        <div id="f_sc_days"><label class="l" for="sc_every">Every (days)</label><input type="number" id="sc_every" min="1" max="365" value="2"></div>
+        <div id="f_sc_monthly"><label class="l" for="sc_dom">Day of month</label><input type="number" id="sc_dom" min="1" max="31" value="1"></div>
+        <div id="f_sc_cron" class="wide"><label class="l" for="sc_cron">Cron (minute hour day-of-month month day-of-week)</label><input type="text" id="sc_cron" class="mono" value="0 3 * * 6"></div>
+      </div>
+      <div id="f_sc_weekly"><span class="l">Days</span><div class="chips" id="sc_wd"></div></div>
+      <div class="preview" id="sc_preview" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section class="blk">
+    <div class="bt"><span class="num">4</span><h4>Options</h4></div>
+    <div class="fields">
+      <div><label class="l" for="p_engine">Engine</label><select id="p_engine"></select></div>
+      <div class="wide"><label class="l" for="p_ex">Exclude patterns (comma separated)</label><input type="text" id="p_ex" class="mono" placeholder="*.tmp, .DS_Store, @eaDir"></div>
+    </div>
+    <div class="fields" id="f_snap">
+      <div><label class="l" for="p_rd">Keep daily</label><input type="number" id="p_rd" min="0" value="7"></div>
+      <div><label class="l" for="p_rw">Keep weekly</label><input type="number" id="p_rw" min="0" value="4"></div>
+      <div><label class="l" for="p_rm">Keep monthly</label><input type="number" id="p_rm" min="0" value="6"></div>
+    </div>
+    <div class="fields" id="f_mirror"><div><label class="l" for="p_conflict">If both sides changed the same file</label><select id="p_conflict">
+      <option value="newer">Keep the newer one</option><option value="a">Side A wins</option><option value="b">Side B wins</option></select></div></div>
+    <div class="fields" id="f_archive">
+      <div><label class="l" for="p_keep">Keep the newest (archives)</label><input type="number" id="p_keep" min="0" max="10000" value="14"><span class="mute small">0 keeps all of them</span></div>
+      <div><span class="l">Skip when nothing changed</span><label class="chk"><input type="checkbox" id="p_skipun" checked> No new archive if the files are the same</label></div>
+    </div>
+    <div class="fields" id="f_move">
+      <div><label class="l" for="p_age">Move files older than</label><select id="p_age"><option value="7">7 days</option><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></div>
+      <div><span class="l">Safety</span><label class="chk"><input type="checkbox" id="p_verify" checked> Verify with checksums</label></div>
+    </div>
+    <div class="swlist">
+      <label class="swrow"><span><b>Automatic runs</b><small>Turn off to keep the profile but pause its schedule</small></span><span class="switch"><input type="checkbox" id="p_enabled" checked><i></i></span></label>
+      <label class="swrow"><span><b>Notifications</b><small>Send Telegram and e-mail messages for this profile</small></span><span class="switch"><input type="checkbox" id="p_notify" checked><i></i></span></label>
+    </div>
+  </section>
+
   <div id="profMsg" class="msg err" hidden></div>
-  <div class="row" style="justify-content:space-between">
+  <div class="dfoot">
     <button class="btn danger" type="button" id="profDel" hidden>Delete</button>
     <div class="row" style="margin-left:auto"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="profSave">Save profile</button></div>
   </div>
 </form></dialog>
 
 <!-- SETTINGS DIALOG -->
-<dialog id="setDlg"><form class="dlg" onsubmit="return false">
-  <h3>Settings</h3>
-  <div class="setsec first">
-    <h4>Appearance</h4>
-    <div><span class="l">Accent colour</span><div class="row" id="swatches"></div></div>
-    <label class="chk"><span class="switch"><input type="checkbox" id="st_neutral"><i></i></span> Neutral app title (do not colour it with the accent)</label>
+<dialog id="setDlg" class="big"><form class="dlg" onsubmit="return false">
+  <div class="dhead"><h3>Settings</h3><button class="ibtn sm" type="button" data-close aria-label="Close" id="setX"></button></div>
+  <div class="tabs" role="tablist" aria-label="Settings groups">
+    <button type="button" role="tab" class="tab" data-tab="appearance" aria-selected="true">Appearance</button>
+    <button type="button" role="tab" class="tab" data-tab="notifications" aria-selected="false">Notifications</button>
   </div>
-  <div class="setsec">
-    <h4>Send a notification when</h4>
-    <div class="evgrid" id="evGrid"></div>
-    <label class="chk"><input type="checkbox" id="st_dry"> Also for dry runs</label>
-    <p class="mute small">Each profile can opt out in its own settings.</p>
+
+  <div id="tab_appearance" role="tabpanel" class="tabpane">
+    <section class="blk">
+      <h4>Theme</h4>
+      <div class="seg" id="themeSeg" role="radiogroup" aria-label="Theme"></div>
+      <p class="mute small">Remembered in this browser. “System” follows your device.</p>
+    </section>
+    <section class="blk">
+      <h4>Colours</h4>
+      <div><span class="l">Accent colour</span><div class="row" id="swatches"></div></div>
+      <label class="swrow"><span><b>Neutral app title</b><small>Do not colour the app name with the accent</small></span><span class="switch"><input type="checkbox" id="st_neutral"><i></i></span></label>
+      <p class="mute small">The accent also recolours the app icon. Shared by everyone who opens this page.</p>
+    </section>
   </div>
-  <div class="setsec">
-    <div class="split"><h4>Telegram</h4><label class="chk"><span class="switch"><input type="checkbox" id="tg_on"><i></i></span> Enabled</label></div>
-    <div class="fields">
-      <div><label class="l" for="tg_token">Bot token</label><input type="password" id="tg_token" autocomplete="off" placeholder="123456:ABC… from @BotFather"></div>
-      <div><label class="l" for="tg_chat">Chat ID</label><div class="inrow"><input type="text" id="tg_chat" class="mono" placeholder="-1001234567890"><button class="btn" type="button" id="tgFind">Find</button></div></div>
-    </div>
-    <div class="row"><button class="btn sm" type="button" id="tgTest">Send test message</button><span class="mute small">Write to your bot once in Telegram, then press Find.</span></div>
-    <div id="tgMsg" class="msg" hidden></div>
+
+  <div id="tab_notifications" role="tabpanel" class="tabpane" hidden>
+    <section class="blk">
+      <h4>Send a notification when</h4>
+      <div class="evgrid" id="evGrid"></div>
+      <label class="chk"><input type="checkbox" id="st_dry"> Also for dry runs</label>
+      <p class="mute small">Each profile can opt out in its own settings.</p>
+    </section>
+    <section class="blk">
+      <div class="split"><h4>Telegram</h4><label class="chk"><span class="switch"><input type="checkbox" id="tg_on"><i></i></span> Enabled</label></div>
+      <div class="fields">
+        <div><label class="l" for="tg_token">Bot token</label><input type="password" id="tg_token" autocomplete="off" placeholder="123456:ABC… from @BotFather"></div>
+        <div><label class="l" for="tg_chat">Chat ID</label><div class="inrow"><input type="text" id="tg_chat" class="mono" placeholder="-1001234567890"><button class="btn" type="button" id="tgFind">Find</button></div></div>
+      </div>
+      <div class="row"><button class="btn sm" type="button" id="tgTest">Send test message</button><span class="mute small">Write to your bot once in Telegram, then press Find.</span></div>
+      <div id="tgMsg" class="msg" hidden></div>
+    </section>
+    <section class="blk">
+      <div class="split"><h4>E-mail (SMTP, HTML summary)</h4><label class="chk"><span class="switch"><input type="checkbox" id="em_on"><i></i></span> Enabled</label></div>
+      <div class="fields">
+        <div><label class="l" for="em_host">SMTP server</label><input type="text" id="em_host" class="mono" placeholder="smtp.example.com"></div>
+        <div><label class="l" for="em_port">Port</label><input type="number" id="em_port" min="1" max="65535" value="587"></div>
+        <div><label class="l" for="em_sec">Security</label><select id="em_sec"><option value="starttls">STARTTLS (587)</option><option value="ssl">SSL/TLS (465)</option><option value="none">None (25)</option></select></div>
+        <div><label class="l" for="em_user">Username</label><input type="text" id="em_user" autocomplete="off"></div>
+        <div><label class="l" for="em_pass">Password</label><input type="password" id="em_pass" autocomplete="new-password"></div>
+        <div><label class="l" for="em_from">From address</label><input type="text" id="em_from" placeholder="backup@example.com"></div>
+        <div class="wide"><label class="l" for="em_to">Send to (comma separated)</label><input type="text" id="em_to" placeholder="you@example.com"></div>
+      </div>
+      <div class="row"><button class="btn sm" type="button" id="emTest">Send test e-mail</button></div>
+      <div id="emMsg" class="msg" hidden></div>
+    </section>
   </div>
-  <div class="setsec">
-    <div class="split"><h4>E-mail (SMTP, HTML summary)</h4><label class="chk"><span class="switch"><input type="checkbox" id="em_on"><i></i></span> Enabled</label></div>
-    <div class="fields">
-      <div><label class="l" for="em_host">SMTP server</label><input type="text" id="em_host" class="mono" placeholder="smtp.example.com"></div>
-      <div><label class="l" for="em_port">Port</label><input type="number" id="em_port" min="1" max="65535" value="587"></div>
-      <div><label class="l" for="em_sec">Security</label><select id="em_sec"><option value="starttls">STARTTLS (587)</option><option value="ssl">SSL/TLS (465)</option><option value="none">None (25)</option></select></div>
-      <div><label class="l" for="em_user">Username</label><input type="text" id="em_user" autocomplete="off"></div>
-      <div><label class="l" for="em_pass">Password</label><input type="password" id="em_pass" autocomplete="new-password"></div>
-      <div><label class="l" for="em_from">From address</label><input type="text" id="em_from" placeholder="backup@example.com"></div>
-      <div class="wide"><label class="l" for="em_to">Send to (comma separated)</label><input type="text" id="em_to" placeholder="you@example.com"></div>
-    </div>
-    <div class="row"><button class="btn sm" type="button" id="emTest">Send test e-mail</button></div>
-    <div id="emMsg" class="msg" hidden></div>
-  </div>
+
   <div id="setMsg" class="msg err" hidden></div>
-  <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="setSave">Save settings</button></div>
+  <div class="dfoot"><div class="row" style="margin-left:auto"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="setSave">Save settings</button></div></div>
 </form></dialog>
 
 <!-- FOLDER / SHARE PICKER -->

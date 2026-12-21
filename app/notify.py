@@ -192,7 +192,9 @@ class Notifier:
         sample = {"name": "Test profile", "mode_label": "Backup (incremental)", "route": "NAS-A:/data → NAS-B:/backup",
                   "summary": "This is a test message from Backup Orchestrator.", "files": 12, "bytes": 3 * 1024 ** 3,
                   "deleted": 0, "started": time.time() - 134, "ended": time.time(), "dry": False, "manual": True,
-                  "woke": [], "poweroff": [], "output_tail": ""}
+                  "woke": [], "poweroff": [], "output_tail": "", "dst_name": "NAS-B",
+                  "stats": {"total_size": 1.2 * 1024 ** 4, "total_files": 6579, "transferred": 472, "deleted": 3,
+                            "failed": 0, "speed": 73283153.0, "free": 2.3 * 1024 ** 4, "disk_total": 8 * 1024 ** 4}}
         if channel == "telegram":
             t = dict(c["telegram"])
             tg = body.get("telegram") or {}
@@ -221,6 +223,32 @@ def _x(s):
     return html.escape(str(s if s is not None else ""))
 
 
+def stat_rows(ctx):
+    """(label, value, emoji) for the run statistics we know about."""
+    st = ctx.get("stats") or {}
+    rows = []
+    if st.get("total_size") is not None:
+        rows.append(("Total source size", human_bytes(st["total_size"]), "📦"))
+    if st.get("total_files") is not None:
+        rows.append(("Total files", f"{st['total_files']:,}", "📂"))
+    if st.get("transferred") is not None and (st["transferred"] or st.get("total_files") is not None):
+        rows.append(("Transferred", f"{st['transferred']:,}", "🆕"))
+    if st.get("deleted"):
+        rows.append(("Deleted", f"{st['deleted']:,}", "🗑️"))
+    if st.get("failed"):
+        rows.append(("Failed", f"{st['failed']:,}", "⚠️"))
+    if ctx.get("bytes"):
+        rows.append(("Data sent", human_bytes(ctx["bytes"]), "📊"))
+    if st.get("speed"):
+        rows.append(("Speed", human_bytes(st["speed"]) + "/s", "🚀"))
+    if ctx.get("ended") and ctx.get("started"):
+        rows.append(("Duration", human_duration(ctx["ended"] - ctx["started"]), "⏱️"))
+    if st.get("free") is not None and st.get("disk_total"):
+        used = round(100 * (st["disk_total"] - st["free"]) / st["disk_total"])
+        rows.append((f"{ctx.get('dst_name') or 'Destination'} free space", f"{human_bytes(st['free'])} ({used}% used)", "💾"))
+    return rows
+
+
 def telegram_text(kind, ctx):
     head, _, mark = LOOK[kind]
     lines = [f"{mark} <b>{_x(ctx['name'])}</b> {head}"]
@@ -230,14 +258,10 @@ def telegram_text(kind, ctx):
         lines.append(_x(ctx["summary"]))
     lines.append(f"<i>{_x(ctx.get('mode_label', ''))}{' (dry run)' if ctx.get('dry') else ''}</i> · {_x(ctx.get('route', ''))}")
     if kind in ("ok", "warn", "error", "stopped"):
-        bits = [human_duration(ctx["ended"] - ctx["started"])]
-        if ctx.get("files"):
-            bits.append(f"{ctx['files']} file(s)")
-        if ctx.get("bytes"):
-            bits.append(human_bytes(ctx["bytes"]))
-        if ctx.get("deleted"):
-            bits.append(f"{ctx['deleted']} deleted")
-        lines.append(" · ".join(bits))
+        rows = stat_rows(ctx)
+        if rows:
+            lines.append("━━━━━━━━━━━━━━━━━")
+            lines += [f"{e} <b>{_x(k)}:</b> {_x(v)}" for k, v, e in rows]
     if kind == "error" and ctx.get("output_tail"):
         lines.append("<pre>" + _x("\n".join(ctx["output_tail"].splitlines()[-6:])[-600:]) + "</pre>")
     return "\n".join(lines)
@@ -251,9 +275,8 @@ def email_parts(kind, ctx):
     rows = [("Profile", name), ("Type", ctx.get("mode_label", "") + (" (dry run)" if ctx.get("dry") else "")),
             ("Route", ctx.get("route", "")), ("Result", ctx.get("summary", "")),
             ("Started", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ctx["started"]))), ("Duration", dur),
-            ("Files transferred", ctx.get("files", 0)), ("Data transferred", human_bytes(ctx.get("bytes", 0))),
-            ("Files deleted", ctx.get("deleted", 0)),
             ("Trigger", "Manual" if ctx.get("manual") else "Schedule")]
+    rows[5:5] = [(k, v) for k, v, _ in stat_rows(ctx) if k != "Duration"]
     if ctx.get("woke"):
         rows.append(("Hosts woken", ", ".join(ctx["woke"])))
     if ctx.get("poweroff"):

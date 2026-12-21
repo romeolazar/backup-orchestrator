@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, browse, power
+from . import __version__, browse, power, schedule
 from .notify import Notifier
 from .logbuf import LogBuf
 from .mounts import MountError, Mounts
@@ -112,6 +112,8 @@ def source_status(s):
 def public_source(s):
     d = {k: v for k, v in s.items() if k not in ("password_enc", "runtime")}
     d["has_password"] = bool(s.get("password_enc"))
+    po = s.get("poweroff") or {}
+    d["poweroff"] = {**{k: v for k, v in po.items() if k != "password_enc"}, "has_password": bool(po.get("password_enc"))}
     d["usage"] = s.get("runtime", {}).get("usage")
     d["status"] = source_status(s)
     return d
@@ -123,6 +125,7 @@ def public_profile(p):
     d["route"] = runner.route(p)
     d["last_run"] = db.last(p["id"])
     d["next_run"] = rt.get("next_run") if p.get("enabled", True) else None
+    d["schedule_text"] = schedule.describe(p["schedule"]) if p.get("interval") == "schedule" and p.get("schedule") else ""
     d["needs_dry_run"] = runner.needs_dry_run(p)
     d["active"] = runner.is_active(p["id"])
     return d
@@ -138,7 +141,8 @@ def state():
     return {"version": __version__, "now": time.time(),
             "sources": [public_source(s) for s in store.all("sources")],
             "profiles": [public_profile(p) for p in store.all("profiles")],
-            "transfers": runner.transfers(), "settings": notifier.public()}
+            "transfers": runner.transfers(), "settings": notifier.public(),
+            "timezone": time.strftime("%Z") or "UTC"}
 
 
 # ---- sources ---------------------------------------------------------
@@ -266,8 +270,22 @@ def discover(body: dict):
 
 # ---- profiles --------------------------------------------------------
 def _reschedule(p):
-    mins = interval_minutes(p)
-    p.setdefault("runtime", {})["next_run"] = time.time() + mins * 60 if mins and p["enabled"] else None
+    p.setdefault("runtime", {})["next_run"] = schedule.next_after(p, time.time()) if p["enabled"] else None
+
+
+@app.post("/api/schedule/preview")
+def schedule_preview(body: dict):
+    try:
+        sc = schedule.clean(body.get("schedule"))
+    except schedule.ScheduleError as e:
+        bad(str(e))
+    runs, t = [], time.time()
+    for _ in range(4):
+        t = schedule.next_run(sc, t)
+        if t is None:
+            break
+        runs.append(time.strftime("%a %d %b %Y, %H:%M", time.localtime(t)))
+    return {"text": schedule.describe(sc), "runs": runs, "timezone": time.strftime("%Z") or "UTC"}
 
 
 @app.post("/api/profiles")
@@ -297,7 +315,7 @@ def update_profile(pid: str, body: dict):
         bad(str(e))
     if any(p[k] != old[k] for k in SEMANTIC):
         p["runtime"] = {**old.get("runtime", {}), "confirmed": False, "bisync_init": False}
-    if p["interval"] != old["interval"] or p["custom_minutes"] != old["custom_minutes"] or p["enabled"] != old["enabled"]:
+    if (p["interval"], p["custom_minutes"], p["enabled"], p.get("schedule")) != (old["interval"], old["custom_minutes"], old["enabled"], old.get("schedule")):
         _reschedule(p)
     store.put("profiles", p)
     return public_profile(p)
