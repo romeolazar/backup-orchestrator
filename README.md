@@ -1,82 +1,132 @@
-# Backup Orchestrator
+<p align="center"><img src="assets/icon-128.png" width="96" alt="Backup Orchestrator icon"></p>
 
-One small Docker app that copies data between your NAS devices: backups with snapshots, one-way sync,
-two-way mirror and move/archive, over **SMB**, **NFS** or local folders. It can **wake a standby NAS with
-Wake-on-LAN**, run the job, and **power it off** again.
+<h1 align="center">Backup Orchestrator</h1>
 
-![icon](assets/icon-128.png)
+<p align="center">
+Back up, sync and mirror data between your NAS devices over <b>SMB</b>, <b>NFS</b> or local folders.<br>
+Wake a standby NAS with <b>Wake-on-LAN</b>, run the job, and power it off again.<br>
+One small Docker container, one page.
+</p>
 
-* Web UI on one page: **Sources**, **Profiles**, **Active transfers**, **Logs** (light and dark theme).
-* Engines: `rsync` and `rclone` (bisync for two-way mirror).
-* Everything in the UI is in English.
+<p align="center">
+<a href="https://hub.docker.com/r/romeolazar/backup-orchestrator"><img alt="Docker Hub" src="https://img.shields.io/docker/v/romeolazar/backup-orchestrator?label=docker%20hub&sort=semver"></a>
+<img alt="Platforms" src="https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-blue">
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
 
-## Run it
+![Backup Orchestrator, light theme](docs/screenshot-light.png)
 
-On the NAS (Linux Docker host, e.g. UGREEN UGOS):
+<details><summary>Dark theme and the profile editor</summary>
 
-```bash
-docker compose up -d --build
-# UI: http://<nas-ip>:8080
-```
+![Dark theme](docs/screenshot-dark.png)
+![Profile editor](docs/screenshot-profile.png)
+</details>
 
-`docker-compose.yml` uses `network_mode: host` (so Wake-on-LAN broadcasts reach your LAN) and the
-capabilities `SYS_ADMIN` + `DAC_READ_SEARCH` (needed to mount SMB/NFS shares inside the container).
-Bind-mount host folders you want to use as **Local** sources, for example
-`- /volume1/usb-backup:/host/usb-backup`, then add `/host/usb-backup` as a Local source.
+## Features
 
-On a Mac with Docker Desktop (for trying it out; Wake-on-LAN cannot work there):
-
-```bash
-docker compose -f docker-compose.dev.yml up --build   # http://localhost:8080
-```
-
-Optional environment variables: `BO_USER` / `BO_PASSWORD` (HTTP basic auth for the UI),
-`BO_PORT` (default 8080), `BO_MAX_PARALLEL` (default 2 jobs at a time), `TZ`.
-
-## Concepts
-
-**Source**: a place data lives. SMB share, NFS export, or a folder on the Docker host. A source can be a
-*standby host*: give it a MAC address and Backup Orchestrator wakes it before a job and (optionally) powers
-it off afterwards **only if the job woke it**. A NAS that was already running is never shut down.
-
-**Profile**: what to copy from one source/folder to another, with which type, engine and schedule.
+* **Sources**: SMB shares, NFS exports (v3, 4.0 to 4.2) and folders on the Docker host. Passwords are stored encrypted.
+* **Profiles** with five types, each described in the UI before you pick it:
 
 | Type | What happens | Engine |
 |---|---|---|
-| Backup (incremental) | Copies new and changed files. Never deletes in the destination. | rsync, rclone |
-| Backup with snapshots | Each run makes a dated folder; unchanged files are hard-linked to the previous one. Retention keeps the newest snapshot of the last N days, weeks and months. | rsync |
-| Sync (one-way) | Destination becomes identical to the source, deletions included. | rsync, rclone |
-| Two-way mirror | Changes on both sides are propagated, conflicts renamed not lost; aborts if >50% would be deleted. | rclone bisync |
-| Move / archive | Copies files older than N days, then removes each from the source after it transferred successfully. | rsync, rclone |
+| Backup (incremental) | Copies new and changed files. Never deletes anything in the destination. | rsync, rclone |
+| Backup with snapshots | Each run creates a dated folder. Unchanged files are hard-linked to the previous snapshot, so only changes use space. Retention keeps the newest snapshot of the last N days, weeks and months. | rsync |
+| Sync (one-way) | The destination becomes an exact copy of the source, deletions included. | rsync, rclone |
+| Two-way mirror | Changes on both sides are propagated, including deletions. Conflicts are renamed, not lost. Aborts if more than 50% of files would be deleted. | rclone bisync |
+| Move / archive | Copies files older than N days, then removes each file from the source after it transferred successfully. | rsync, rclone |
 
-Automatic transfer: every 5 / 15 / 30 / 60 / 120 minutes, custom, or manual only.
+* **Automatic transfers** every 5, 15, 30, 60 or 120 minutes, a custom interval, or manual only. Each profile has an on/off switch and shows its next run.
+* **Standby NAS**: give a source a MAC address and it is woken (Wake-on-LAN) when a job needs it, then powered off over SSH after the job, **only if the job woke it**.
+* **Active transfers** with progress, speed, ETA and a Stop button. **Logs** with filters by level and profile, and the full output of every run.
+* Light and dark theme. Optional HTTP basic auth.
 
-### Safety rules built in
+### Safety rules
 
-* Profiles that delete files (**Sync, Two-way mirror, Move**) always start with a **dry run**. Scheduled
-  runs are skipped until you have run (and reviewed) that dry run. Changing source, destination, type,
-  engine, conflict rule, age or excludes asks for a new dry run.
-* Hard links for snapshots: the destination must support them (local disks and NFS do; SMB only if the
-  server does, Samba on ext4 or btrfs does).
-* Passwords for SMB are stored encrypted (Fernet key in `/data/secret.key`), never returned by the API.
-* The shutdown command runs only for hosts the job itself woke, and not while another job still uses them.
+* Profiles that delete files (**Sync, Two-way mirror, Move**) start with a **dry run**. Scheduled runs are skipped until you have run and reviewed it. Changing the source, destination, type, engine, conflict rule, age or excludes asks for a new dry run.
+* A NAS that was already running is never powered off. A NAS woken by a job stays on while another job still uses it.
+* Snapshots are written to a `.partial-*` folder and renamed only when complete.
 
-## Power-off over SSH
+## Quick start
 
-The power-off step runs a command you provide, typically over SSH. In the source dialog click
-*Show SSH public key* and add that key to `authorized_keys` of a user on the NAS that may run `poweroff`
-(on UGOS/Synology-like systems often `sudo poweroff`). Example command:
+You need Docker on the machine that will run the jobs (a NAS, a mini PC or a server).
+
+```bash
+mkdir backup-orchestrator && cd backup-orchestrator
+curl -fsSLO https://raw.githubusercontent.com/romeolazar/backup-orchestrator/main/docker-compose.yml
+docker compose up -d
+# open http://<host-ip>:8080
+```
+
+Or without compose:
+
+```bash
+docker run -d --name backup-orchestrator --restart unless-stopped \
+  --network host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH --security-opt apparmor:unconfined \
+  -e TZ=Europe/Bucharest -v "$PWD/data:/data" \
+  romeolazar/backup-orchestrator:latest
+```
+
+Images are published for `linux/amd64` and `linux/arm64`.
+
+### Why these container settings
+
+| Setting | Reason |
+|---|---|
+| `--cap-add SYS_ADMIN` and `DAC_READ_SEARCH` | Needed to mount SMB (cifs) and NFS shares inside the container. |
+| `network_mode: host` | Lets the Wake-on-LAN broadcast reach your LAN, and keeps NFS simple. The UI is then on port 8080 of the host (change it with `BO_PORT`). |
+| `./data:/data` | Config, encryption key, run history, logs and rclone bisync state. **Back this folder up.** |
+| Extra `-v` bind mounts | Host folders you want as **Local** sources, for example `/volume1/usb-backup:/host/usb-backup`. |
+
+### Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BO_PORT` | `8080` | Web UI port |
+| `BO_USER`, `BO_PASSWORD` | unset | Enable HTTP basic auth for the UI and API |
+| `BO_MAX_PARALLEL` | `2` | Jobs running at the same time |
+| `TZ` | `UTC` | Time zone for logs and snapshot names |
+
+## First steps
+
+1. **+ Add Source** for each NAS: choose SMB, NFS or Local, then **Test connection**.
+2. For a standby NAS turn on *Wake-on-LAN*, enter its MAC and broadcast address, and optionally *Power off after the job*.
+3. **+ New profile**: pick a type (read its description), pick From and To, choose the engine and how often to transfer.
+4. Run **Dry run** first, read the output (click the *Last run* badge), then **Run now**.
+
+### Powering off a NAS over SSH
+
+The power-off step runs a command you provide. In the source dialog click *Show SSH public key*, add that key to
+`authorized_keys` of a user on the NAS that may power it off, and use a command like:
 
 ```
 ssh -i /data/ssh/id_ed25519 -o StrictHostKeyChecking=accept-new admin@10.0.10.20 'sudo poweroff'
 ```
 
-## Data
+### Notes for UGREEN (UGOS)
 
-Everything lives under `/data` (mount it): `config.json`, `secret.key`, `runs.db` (history),
-`logs/`, `ssh/`, `rclone/` and `cache/` (bisync state). Back that folder up.
+Run it from the UGOS Docker app or over SSH with `docker compose up -d`. Use the host's IP for the UI.
+Enable Wake-on-LAN in the standby NAS firmware/BIOS (usually under power options) and use a wired connection.
+The app does not call any UGOS API, so it works the same on other NAS brands and on plain Linux.
 
-## Development and tests
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `Unable to apply new capability set` when mounting SMB | Add `--cap-add DAC_READ_SEARCH` besides `SYS_ADMIN`. |
+| NFSv3 mount hangs or fails | Add `nolock` to *Mount options*, or use NFS 4.x. |
+| Snapshots copy everything every time | The destination does not support hard links (some SMB servers). Use a local disk, NFS, or SMB on Samba/ext4/btrfs. |
+| NAS does not wake up | Check Wake-on-LAN in its firmware, the MAC, and that the broadcast address matches your subnet (for example `192.168.1.255`). Docker Desktop on Mac/Windows cannot send broadcasts to the LAN. |
+| Scheduled run is skipped | The profile deletes files and still needs its first dry run. |
+
+## Build from source
+
+```bash
+git clone https://github.com/romeolazar/backup-orchestrator.git && cd backup-orchestrator
+docker compose up -d --build                         # Linux host with host networking
+docker compose -f docker-compose.dev.yml up --build  # Docker Desktop on a Mac: http://localhost:8080
+```
+
+Run the tests (real rsync and rclone on local folders, retention, validation, Wake-on-LAN flow with a faked network):
 
 ```bash
 docker build -t backup-orchestrator:dev .
@@ -84,21 +134,14 @@ docker run --rm -e BO_DATA=/tmp/bo backup-orchestrator:dev \
   sh -c "pip install -q pytest && cd /srv && python -m pytest -q tests"
 ```
 
-The tests run real `rsync` and `rclone` on local folders (every profile type), the retention logic, input
-validation, and the Wake-on-LAN → job → power-off flow with the network faked.
-`tests/e2e.py` is a smoke test against a running instance (used to test a real Samba and NFS server).
+Publish a multi-arch image (maintainers): `docker login`, then `scripts/publish.sh`.
 
-## Status and known limits
+## Status and limits
 
-* Tested in Docker on a Mac: all profile types on local folders, SMB 3.0 against Samba, NFS 4.2 against a
-  Linux NFS server, snapshots on both, stop button, dark/light UI.
-* **Not tested on real hardware**: Wake-on-LAN to a physical NAS, shutdown over SSH, UGREEN UGOS.
-  The WoL magic packet and the wake/power-off logic are unit tested, but a real NAS may need its BIOS/firmware
-  option for Wake-on-LAN turned on.
-* NFSv3 inside a container can need the `nolock` mount option (add it to *Mount options*).
-* No per-file bandwidth limit, no e-mail/webhook notifications and no UGOS-specific integration yet.
-* The web UI has optional basic auth only. Do not expose it to the internet.
+* Tested in Docker: every profile type on local folders, SMB 3.0 against Samba, NFS 4.2 against a Linux NFS server, snapshots on both, Stop, and both themes.
+* **Not tested on real hardware yet**: Wake-on-LAN to a physical NAS and shutdown over SSH.
+* No bandwidth limit, no e-mail or webhook notifications yet. Do not expose the UI to the internet.
 
 ## License
 
-MIT, see `LICENSE`.
+MIT, see [LICENSE](LICENSE).

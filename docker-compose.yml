@@ -7,7 +7,7 @@
 services:
   backup-orchestrator:
     build: .
-    image: backup-orchestrator:latest
+    image: romeolazar/backup-orchestrator:latest
     container_name: backup-orchestrator
     restart: unless-stopped
     network_mode: host

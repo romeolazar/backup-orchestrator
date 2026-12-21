@@ -5,3 +5,8 @@ dev-folders
 __pycache__
 *.pyc
 .pytest_cache
+docs
+assets
+scripts
+README.md
+LICENSE
