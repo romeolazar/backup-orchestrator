@@ -1,0 +1,17 @@
+# For testing on a Mac with Docker Desktop (no host networking there).
+# Wake-on-LAN broadcasts cannot reach your LAN from Docker Desktop, so test WoL on a Linux host.
+#   docker compose -f docker-compose.dev.yml up --build
+services:
+  backup-orchestrator:
+    build: .
+    image: backup-orchestrator:dev
+    cap_add:
+      - SYS_ADMIN
+      - DAC_READ_SEARCH
+    security_opt:
+      - apparmor:unconfined
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dev-data:/data
+      - ./dev-folders:/host

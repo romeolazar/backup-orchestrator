@@ -1,0 +1,67 @@
+"""Wake-on-LAN -> job -> power-off flow with the network and mounts faked."""
+import os
+import time
+
+from app import power
+from app.logbuf import LogBuf
+from app.mounts import Mounts
+from app.runner import Runner
+from app.store import RunDB, Store
+from app.validate import clean_profile, clean_source
+
+
+def test_magic_packet():
+    pkt = power.magic_packet("00:11:32:A4:5C:19")
+    assert len(pkt) == 102 and pkt[:6] == b"\xff" * 6 and pkt[6:12] == bytes.fromhex("001132A45C19")
+
+
+def build(tmp_path, monkeypatch, host_up):
+    store = Store(str(tmp_path / "data"))
+    runner = Runner(store, Mounts(store), LogBuf(), RunDB(str(tmp_path / "data")))
+    local = tmp_path / "local"
+    (local).mkdir()
+    (local / "f.txt").write_text("x")
+    fake_share = tmp_path / "share"
+    fake_share.mkdir()
+    marker = tmp_path / "poweroff.marker"
+    sa = clean_source({"type": "local", "name": "A", "path": str(local)}, store.secrets)
+    sc = clean_source({"type": "smb", "name": "C", "host": "nas-c", "share": "cold", "username": "u", "password": "p",
+                       "wol": {"enabled": True, "mac": "00:11:32:a4:5c:19", "delay": 0, "timeout": 30},
+                       "poweroff": {"enabled": True, "command": f"touch {marker}"}}, store.secrets)
+    store.put("sources", sa)
+    store.put("sources", sc)
+    state = {"up": host_up, "wol": 0}
+    monkeypatch.setattr(power, "reachable", lambda s, timeout=2.0: True if s["type"] == "local" else state["up"])
+    monkeypatch.setattr(power, "send_wol", lambda mac, bc="255.255.255.255", port=9: (state.update(up=True, wol=state["wol"] + 1)))
+    monkeypatch.setattr(power, "wait_for", lambda s, timeout, stop=lambda: False, up=True, interval=3.0: state["up"] == up or (state.update(up=False) or True))
+    monkeypatch.setattr(runner.mounts, "acquire", lambda s: str(fake_share) if s["type"] != "local" else s["path"])
+    monkeypatch.setattr(runner.mounts, "release", lambda s: None)
+    p = clean_profile({"name": "cold", "mode": "backup", "interval": "off", "src": {"source": sa["id"], "path": "/"},
+                       "dst": {"source": sc["id"], "path": "/cold"}}, {sa["id"], sc["id"]})
+    store.put("profiles", p)
+    return runner, p, state, marker, fake_share
+
+
+def finish(runner, p):
+    ok, _ = runner.start(p["id"], manual=True)
+    assert ok
+    for _ in range(100):
+        if not runner.is_active(p["id"]):
+            break
+        time.sleep(0.1)
+    return runner.db.last(p["id"])
+
+
+def test_standby_host_is_woken_used_and_powered_off(tmp_path, monkeypatch):
+    runner, p, state, marker, share = build(tmp_path, monkeypatch, host_up=False)
+    r = finish(runner, p)
+    assert r["status"] == "ok", r
+    assert state["wol"] == 1 and (share / "cold/f.txt").exists()
+    assert marker.exists()  # powered off because the job woke it
+
+
+def test_running_host_is_never_powered_off(tmp_path, monkeypatch):
+    runner, p, state, marker, share = build(tmp_path, monkeypatch, host_up=True)
+    r = finish(runner, p)
+    assert r["status"] == "ok", r
+    assert state["wol"] == 0 and not marker.exists()

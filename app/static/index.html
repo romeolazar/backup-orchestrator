@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backup Orchestrator</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.dataset.theme=localStorage.getItem("bo-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")</script>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="brand">
+    <img src="icon.svg" width="52" height="52" alt="">
+    <div><h1>Backup Orchestrator</h1><p class="sub" id="summary">Loading…</p></div>
+  </div>
+  <div class="row">
+    <button class="btn" id="themeBtn" type="button">Dark theme</button>
+    <button class="btn pri" type="button" data-act="add-source">+ Add Source</button>
+  </div>
+</header>
+
+<section>
+  <div class="sec"><h2>Sources <span class="hint">SMB shares, NFS exports and folders on the Docker host</span></h2></div>
+  <div id="sources" class="grid"></div>
+</section>
+
+<section id="transfersSec" hidden>
+  <div class="sec"><h2>Active transfers</h2></div>
+  <div id="transfers" class="grid"></div>
+</section>
+
+<section>
+  <div class="sec">
+    <div><h2>Profiles</h2><span class="hint">What to copy, in which direction, and when</span></div>
+    <button class="btn" type="button" data-act="add-profile">+ New profile</button>
+  </div>
+  <div class="card flush"><div class="scroll" id="profiles"></div></div>
+</section>
+
+<section>
+  <div class="sec">
+    <h2>Logs</h2>
+    <div class="row">
+      <select id="logProfile" aria-label="Filter logs by profile" style="width:auto;min-height:36px"></select>
+      <span id="logLevels" class="row"></span>
+    </div>
+  </div>
+  <div class="logbox mono" id="logs" aria-live="off"></div>
+</section>
+
+</div>
+
+<!-- SOURCE DIALOG -->
+<dialog id="srcDlg"><form method="dialog" class="dlg" id="srcForm" onsubmit="return false">
+  <h3 id="srcTitle">New source</h3>
+  <div><span class="l">Type</span><div class="row" id="srcTypes">
+    <button class="btn" type="button" data-type="smb">SMB share</button>
+    <button class="btn" type="button" data-type="nfs">NFS share</button>
+    <button class="btn" type="button" data-type="local">Local folder</button></div></div>
+  <div class="fields">
+    <div><label class="l" for="s_name">Name</label><input type="text" id="s_name" placeholder="NAS-B"></div>
+    <div data-for="smb nfs"><label class="l" for="s_host">Host / IP</label><input type="text" id="s_host" class="mono" placeholder="10.0.10.12"></div>
+    <div data-for="smb nfs"><label class="l" for="s_share" id="s_share_l">Share name</label><input type="text" id="s_share" class="mono"></div>
+    <div data-for="local" class="wide"><label class="l" for="s_path">Path inside the container</label><input type="text" id="s_path" class="mono" placeholder="/host/usb-backup"></div>
+  </div>
+  <div class="fields" data-for="smb">
+    <div><label class="l" for="s_user">Username</label><input type="text" id="s_user" autocomplete="off"></div>
+    <div><label class="l" for="s_pass">Password</label><input type="password" id="s_pass" autocomplete="new-password"></div>
+    <div><label class="l" for="s_domain">Domain (optional)</label><input type="text" id="s_domain"></div>
+    <div><label class="l" for="s_smbv">SMB version</label><select id="s_smbv"><option>3.1.1</option><option>3.0</option><option>2.1</option><option>2.0</option><option>1.0</option></select></div>
+  </div>
+  <div class="fields" data-for="nfs">
+    <div><label class="l" for="s_nfsv">NFS version</label><select id="s_nfsv"><option>4.2</option><option>4.1</option><option>4.0</option><option>3</option></select></div>
+    <div class="wide"><label class="l" for="s_opts">Mount options</label><input type="text" id="s_opts" class="mono" placeholder="rw,hard,noatime"></div>
+  </div>
+  <p class="mute small" data-for="local">The folder must be bind-mounted into the container (see docker-compose.yml).</p>
+  <div class="sep" data-for="smb nfs">
+    <label class="chk"><span class="switch"><input type="checkbox" id="s_wol"><i></i></span> Standby host: wake it with Wake-on-LAN when a job needs it</label>
+    <div class="fields" id="wolFields">
+      <div><label class="l" for="s_mac">MAC address</label><input type="text" id="s_mac" class="mono" placeholder="00:11:32:A4:5C:19"></div>
+      <div><label class="l" for="s_bc">Broadcast address</label><input type="text" id="s_bc" class="mono" placeholder="10.0.10.255"></div>
+      <div><label class="l" for="s_bt">Boot timeout (s)</label><input type="number" id="s_bt" min="30" max="1800" value="300"></div>
+      <div><label class="l" for="s_delay">Settle delay (s)</label><input type="number" id="s_delay" min="0" max="300" value="10"></div>
+    </div>
+    <label class="chk"><span class="switch"><input type="checkbox" id="s_po"><i></i></span> Power off after the job, but only if the job woke it</label>
+    <div id="poFields"><label class="l" for="s_cmd">Shutdown command</label><input type="text" id="s_cmd" class="mono" placeholder="ssh -i /data/ssh/id_ed25519 -o StrictHostKeyChecking=accept-new admin@10.0.10.20 'sudo poweroff'">
+      <div class="row" style="margin-top:8px"><button class="btn sm" type="button" id="sshKeyBtn">Show SSH public key</button><span class="mute small">Add it to authorized_keys of the user on the NAS.</span></div>
+      <pre id="sshKey" hidden></pre></div>
+  </div>
+  <div id="srcMsg" class="msg" hidden></div>
+  <div class="row" style="justify-content:space-between">
+    <div class="row"><button class="btn" type="button" id="srcTest">Test connection</button><button class="btn" type="button" id="srcWake" hidden>Wake and test</button>
+      <button class="btn danger" type="button" id="srcDel" hidden>Delete</button></div>
+    <div class="row"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="srcSave">Save source</button></div>
+  </div>
+</form></dialog>
+
+<!-- PROFILE DIALOG -->
+<dialog id="profDlg"><form method="dialog" class="dlg" id="profForm" onsubmit="return false">
+  <h3 id="profTitle">New profile</h3>
+  <div class="fields">
+    <div><label class="l" for="p_name">Name</label><input type="text" id="p_name" placeholder="Documents to NAS-B"></div>
+    <div class="wide"><span class="l">Profile type</span><div class="row" id="p_modes"></div></div>
+  </div>
+  <div class="desc" id="modeDesc"></div>
+  <div class="fields">
+    <div><label class="l" for="p_src" id="p_src_l">From</label><select id="p_src"></select>
+      <input type="text" id="p_srcpath" class="mono" aria-label="Source folder" style="margin-top:10px" value="/"></div>
+    <div><label class="l" for="p_dst" id="p_dst_l">To</label><select id="p_dst"></select>
+      <input type="text" id="p_dstpath" class="mono" aria-label="Destination folder" style="margin-top:10px" value="/"></div>
+  </div>
+  <div class="fields">
+    <div><label class="l" for="p_engine">Engine</label><select id="p_engine"></select></div>
+    <div><label class="l" for="p_interval">Transfer new and changed files</label><select id="p_interval">
+      <option value="5">Every 5 minutes</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option>
+      <option value="60">Every 60 minutes</option><option value="120">Every 120 minutes</option><option value="custom">Custom…</option><option value="off">Manual only</option></select></div>
+    <div id="f_custom"><label class="l" for="p_custom">Every (minutes)</label><input type="number" id="p_custom" min="1" value="45"></div>
+  </div>
+  <div class="fields" id="f_snap">
+    <div><label class="l" for="p_rd">Keep daily</label><input type="number" id="p_rd" min="0" value="7"></div>
+    <div><label class="l" for="p_rw">Keep weekly</label><input type="number" id="p_rw" min="0" value="4"></div>
+    <div><label class="l" for="p_rm">Keep monthly</label><input type="number" id="p_rm" min="0" value="6"></div>
+  </div>
+  <div class="fields" id="f_mirror"><div><label class="l" for="p_conflict">If both sides changed the same file</label><select id="p_conflict">
+    <option value="newer">Keep the newer one</option><option value="a">Side A wins</option><option value="b">Side B wins</option></select></div></div>
+  <div class="fields" id="f_move">
+    <div><label class="l" for="p_age">Move files older than</label><select id="p_age"><option value="7">7 days</option><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></div>
+    <div><span class="l">Safety</span><label class="chk"><input type="checkbox" id="p_verify" checked> Verify with checksums</label></div>
+  </div>
+  <div class="fields">
+    <div class="wide"><label class="l" for="p_ex">Exclude patterns (comma separated)</label><input type="text" id="p_ex" class="mono" placeholder="*.tmp, .DS_Store, @eaDir"></div>
+    <div><span class="l">Automatic runs</span><label class="chk"><input type="checkbox" id="p_enabled" checked> Enabled</label></div>
+  </div>
+  <div id="profMsg" class="msg err" hidden></div>
+  <div class="row" style="justify-content:space-between">
+    <button class="btn danger" type="button" id="profDel" hidden>Delete</button>
+    <div class="row" style="margin-left:auto"><button class="btn" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="profSave">Save profile</button></div>
+  </div>
+</form></dialog>
+
+<!-- RUN OUTPUT DIALOG -->
+<dialog id="outDlg"><div class="dlg">
+  <h3 id="outTitle">Run output</h3><p class="mute" id="outMeta"></p><pre id="outPre"></pre>
+  <div class="row" style="justify-content:flex-end"><button class="btn pri" type="button" data-close>Close</button></div>
+</div></dialog>
+
+<div id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

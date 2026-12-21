@@ -1,0 +1,28 @@
+# Production-style setup for a NAS (Linux Docker host, for example UGREEN UGOS).
+#
+# - network_mode: host   lets Wake-on-LAN broadcasts leave the container and
+#                        keeps NFS/SMB mounts simple. The UI is on http://<nas>:8080
+# - SYS_ADMIN + DAC_READ_SEARCH  are required to mount SMB (cifs) and NFS shares inside the container.
+# - Local sources        are host folders you bind-mount below; add them as "Local folder" in the UI.
+services:
+  backup-orchestrator:
+    build: .
+    image: backup-orchestrator:latest
+    container_name: backup-orchestrator
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - SYS_ADMIN
+      - DAC_READ_SEARCH
+    security_opt:
+      - apparmor:unconfined
+    environment:
+      TZ: Europe/Bucharest
+      BO_PORT: "8080"
+      BO_MAX_PARALLEL: "2"
+      # Optional login for the web UI:
+      # BO_USER: admin
+      # BO_PASSWORD: change-me
+    volumes:
+      - ./data:/data                   # config, encryption key, logs, run history
+      # - /volume1/usb-backup:/host/usb-backup   # example local folder source

@@ -1,0 +1,6 @@
+data/
+dev-data/
+dev-folders/
+__pycache__/
+*.pyc
+.pytest_cache/

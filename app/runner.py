@@ -1,0 +1,493 @@
+"""Runs profiles: wake hosts, mount shares, call rsync/rclone, prune snapshots, power off."""
+import fnmatch
+import os
+import re
+import shutil
+import signal
+import subprocess
+import threading
+import time
+import uuid
+from collections import deque
+
+from . import power, retention
+from .mounts import MountError
+from .validate import DESTRUCTIVE, SEMANTIC, interval_minutes
+
+RSYNC_PROG = re.compile(r"^\s*([\d,]+)\s+(\d+)%\s+(\S+/s)\s+(\d+:\d+:\d+)")
+RCLONE_PROG = re.compile(r"([\d.]+\s*\S+) / ([\d.]+\s*\S+),\s*(\d+)%,\s*([\d.]+\s*\S+/s),\s*ETA\s*(\S+)")
+RCLONE_FILE = re.compile(r"INFO\s+:\s+(.+?): (Copied|Moved|Deleted|Updated|Renamed)\b")
+RS_FILES = re.compile(r"Number of regular files transferred:\s*([\d,]+)")
+RS_SIZE = re.compile(r"Total transferred file size:\s*([\d,]+)")
+RS_SKIP = ("Number of", "Total ", "sent ", "total size", "File list", "Literal", "Matched", "Last ", "building file")
+
+
+class RunError(RuntimeError):
+    pass
+
+
+def human(n):
+    n = float(n)
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or u == "TB":
+            return f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}"
+        n /= 1024
+
+
+class Transfer:
+    def __init__(self, profile, dry, manual):
+        self.id = uuid.uuid4().hex[:8]
+        self.profile = profile
+        self.dry = dry
+        self.manual = manual
+        self.phase = "Queued"
+        self.pct = None
+        self.file = ""
+        self.speed = ""
+        self.eta = ""
+        self.done = ""
+        self.started = time.time()
+        self.proc = None
+        self.stopped = False
+        self.sources = set()
+        self.files = 0
+        self.deleted = 0
+        self.bytes = 0
+
+    def public(self, route):
+        p = self.profile
+        return {"id": self.id, "profile_id": p["id"], "name": p["name"], "mode": p["mode"], "engine": p["engine"],
+                "route": route, "dry": self.dry, "phase": self.phase, "pct": self.pct, "file": self.file,
+                "speed": self.speed, "eta": self.eta, "done": self.done, "started": self.started}
+
+
+class Runner:
+    def __init__(self, store, mounts, logbuf, db):
+        self.store, self.mounts, self.log, self.db = store, mounts, logbuf, db
+        self.active = {}
+        self.lock = threading.Lock()
+        self.sem = threading.Semaphore(int(os.environ.get("BO_MAX_PARALLEL", "2")))
+        self.waking = set()
+        self.env = dict(os.environ)
+        cache = os.path.join(store.dir, "cache")
+        cfgdir = os.path.join(store.dir, "rclone")
+        os.makedirs(cache, exist_ok=True)
+        os.makedirs(cfgdir, exist_ok=True)
+        self.env["XDG_CACHE_HOME"] = cache
+        self.env["RCLONE_CONFIG"] = os.path.join(cfgdir, "rclone.conf")
+
+    # ---- public API ------------------------------------------------
+    def is_active(self, pid):
+        with self.lock:
+            return any(t.profile["id"] == pid for t in self.active.values())
+
+    def transfers(self):
+        with self.lock:
+            ts = list(self.active.values())
+        return [t.public(self.route(t.profile)) for t in ts]
+
+    def route(self, p):
+        a = self.store.get("sources", p["src"]["source"])
+        b = self.store.get("sources", p["dst"]["source"])
+        arrow = "⇄" if p["mode"] == "mirror" else "→"
+        return f"{a['name'] if a else '?'}:{p['src']['path']} {arrow} {b['name'] if b else '?'}:{p['dst']['path']}"
+
+    def needs_dry_run(self, p):
+        return p["mode"] in DESTRUCTIVE and not p.get("runtime", {}).get("confirmed")
+
+    def start(self, pid, manual=True, dry=False):
+        p = self.store.get("profiles", pid)
+        if not p:
+            return False, "Profile not found"
+        if self.is_active(pid):
+            return False, "Profile is already running"
+        if self.needs_dry_run(p):
+            if not manual:
+                self.log.warn("Scheduled run skipped: this profile deletes files, run a dry run first and review it.", p["name"])
+                return False, "dry run required"
+            if not dry:
+                self.log.warn("First run of a profile that deletes files is always a dry run.", p["name"])
+                dry = True
+        tr = Transfer(p, dry, manual)
+        with self.lock:
+            self.active[tr.id] = tr
+        threading.Thread(target=self._run, args=(tr,), daemon=True, name=f"run-{p['name']}").start()
+        return True, tr.id
+
+    def stop(self, tid):
+        with self.lock:
+            tr = self.active.get(tid)
+        if not tr:
+            return False
+        tr.stopped = True
+        proc = tr.proc
+        if proc and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        return True
+
+    # ---- run -------------------------------------------------------
+    def _src(self, sid):
+        s = self.store.get("sources", sid)
+        if not s:
+            raise RunError("A source used by this profile no longer exists")
+        return s
+
+    def _run(self, tr):
+        p = tr.profile
+        name = p["name"]
+        status, summary, output = "error", "", ""
+        woke, acquired = [], []
+        got_slot = False
+        try:
+            tr.phase = "Queued"
+            while not self.sem.acquire(timeout=1):
+                if tr.stopped:
+                    raise RunError("Stopped while queued")
+            got_slot = True
+            self.log.info(f"Started{' (dry run)' if tr.dry else ''}{'' if tr.manual else ' by schedule'}: {self.route(p)}", name)
+            src, dst = self._src(p["src"]["source"]), self._src(p["dst"]["source"])
+            tr.sources = {src["id"], dst["id"]}
+            for s in {src["id"]: src, dst["id"]: dst}.values():
+                if self._ensure_awake(tr, s):
+                    woke.append(s)
+            tr.phase = "Mounting"
+            mp = {}
+            for s in {src["id"]: src, dst["id"]: dst}.values():
+                mp[s["id"]] = self.mounts.acquire(s)
+                acquired.append(s)
+                self._record_usage(s, mp[s["id"]])
+                if s["type"] != "local":
+                    self.log.info(f"Mounted {s['name']} ({s['type'].upper()})", name)
+            src_dir = os.path.join(mp[src["id"]], p["src"]["path"].strip("/"))
+            dst_dir = os.path.join(mp[dst["id"]], p["dst"]["path"].strip("/"))
+            if not os.path.isdir(src_dir):
+                raise RunError(f"Source folder does not exist: {p['src']['path']} on {src['name']}")
+            os.makedirs(dst_dir, exist_ok=True)
+            status, summary, output = self._execute(tr, src_dir, dst_dir)
+        except (RunError, MountError) as e:
+            status, summary = ("stopped" if tr.stopped else "error"), str(e)
+            self.log.error(summary, name)
+        except Exception as e:  # noqa: BLE001
+            status, summary = "error", f"Unexpected error: {e}"
+            self.log.error(summary, name)
+        finally:
+            for s in acquired:
+                try:
+                    self.mounts.release(s)
+                except Exception as e:  # noqa: BLE001
+                    self.log.warn(f"Unmount of {s['name']} failed: {e}", name)
+            self._finish(tr, status, summary, output, woke)
+            if got_slot:
+                self.sem.release()
+
+    def _ensure_awake(self, tr, s):
+        """Wake the host if needed. Returns True if this job woke it."""
+        if s["type"] == "local" or power.reachable(s):
+            return False
+        name = tr.profile["name"]
+        w = s.get("wol", {})
+        if not w.get("enabled"):
+            raise RunError(f"{s['name']} is not reachable and Wake-on-LAN is not configured")
+        tr.phase = f"Waking {s['name']}"
+        power.send_wol(w["mac"], w.get("broadcast") or "255.255.255.255")
+        self.log.info(f"{s['name']}: Wake-on-LAN packet sent to {w['mac']}", name)
+        self.waking.add(s["id"])
+        t0 = time.time()
+        try:
+            ok = power.wait_for(s, w.get("timeout", 300), stop=lambda: tr.stopped)
+        finally:
+            self.waking.discard(s["id"])
+        if tr.stopped:
+            raise RunError("Stopped while waiting for host")
+        if not ok:
+            raise RunError(f"{s['name']} did not come up within {w.get('timeout', 300)} s")
+        self.log.info(f"{s['name']}: host answered after {int(time.time() - t0)} s", name)
+        delay = int(w.get("delay", 10))
+        if delay:
+            tr.phase = f"Waiting for {s['name']} services"
+            for _ in range(delay):
+                if tr.stopped:
+                    raise RunError("Stopped while waiting for host")
+                time.sleep(1)
+        return True
+
+    def _record_usage(self, s, path):
+        try:
+            u = shutil.disk_usage(path)
+            self.store.patch_runtime("sources", s["id"], usage={"total": u.total, "used": u.used, "at": time.time()})
+        except OSError:
+            pass
+
+    def _finish(self, tr, status, summary, output, woke):
+        p = tr.profile
+        name = p["name"]
+        # power off hosts we woke, unless another running job still needs them
+        for s in woke:
+            if not s.get("poweroff", {}).get("enabled"):
+                continue
+            with self.lock:
+                busy = any(o is not tr and s["id"] in o.sources for o in self.active.values())
+            if busy:
+                self.log.info(f"{s['name']}: left running, another job is still using it", name)
+                continue
+            tr.phase = f"Powering off {s['name']}"
+            try:
+                rc, out = power.run_poweroff(s)
+                if rc != 0:
+                    self.log.error(f"{s['name']}: shutdown command failed: {out[:200]}", name)
+                    continue
+                self.log.info(f"{s['name']}: shutdown command sent", name)
+                if power.wait_for(s, 180, up=False):
+                    self.log.info(f"{s['name']}: powered off", name)
+                else:
+                    self.log.warn(f"{s['name']}: still reachable 3 minutes after shutdown", name)
+            except Exception as e:  # noqa: BLE001
+                self.log.error(f"{s['name']}: shutdown failed: {e}", name)
+        rt = {}
+        if status == "ok" and tr.dry and p["mode"] in DESTRUCTIVE:
+            rt["confirmed"] = True
+            self.log.info("Dry run finished. Review the output, then run the profile for real.", name)
+        if status == "ok" and p["mode"] == "mirror" and not tr.dry:
+            rt["bisync_init"] = True
+        mins = interval_minutes(p)
+        rt["next_run"] = time.time() + mins * 60 if mins and p.get("enabled", True) else None
+        if self.store.get("profiles", p["id"]):
+            self.store.patch_runtime("profiles", p["id"], **rt)
+        level = {"ok": "info", "warn": "warn"}.get(status, "error")
+        getattr(self.log, level)(f"Finished ({status}): {summary}", name)
+        self.db.add(p["id"], name, tr.started, status, tr.dry, tr.manual, summary, output)
+        with self.lock:
+            self.active.pop(tr.id, None)
+
+    # ---- engines ---------------------------------------------------
+    RS_BASE = ["rsync", "-rltD", "--modify-window=2", "--info=name1,progress2,stats2", "--no-inc-recursive"]
+
+    def _execute(self, tr, src_dir, dst_dir):
+        p, dry = tr.profile, tr.dry
+        mode, engine = p["mode"], p["engine"]
+        s = src_dir.rstrip("/") + "/"
+        d = dst_dir.rstrip("/") + "/"
+        ex = p.get("excludes", [])
+        tr.phase = "Copying" if mode != "move" else "Moving"
+        if dry:
+            tr.phase += " (dry run)"
+
+        if mode == "snap":
+            return self._snap(tr, s, dst_dir, ex)
+
+        if engine == "rsync":
+            argv = list(self.RS_BASE) + [f"--exclude={x}" for x in ex]
+            if dry:
+                argv.append("--dry-run")
+            if mode == "sync":
+                argv.append("--delete")
+            if mode == "move":
+                files = self._old_files(src_dir, int(p["older_than_days"]), ex)
+                if not files:
+                    return "ok", f"No files older than {p['older_than_days']} days", ""
+                lst = os.path.join(self.store.dir, f"move-{tr.id}.lst")
+                with open(lst, "w", encoding="utf-8", errors="surrogateescape") as f:
+                    f.write("\n".join(files) + "\n")
+                argv += [f"--files-from={lst}", "--remove-source-files"]
+                if p.get("verify"):
+                    argv.append("--checksum")
+            argv += [s, d]
+        else:
+            if mode == "mirror":
+                conflict = {"newer": "newer", "a": "path1", "b": "path2"}[p["conflict"]]
+                argv = ["rclone", "bisync", s, d, "--conflict-resolve", conflict, "--conflict-loser", "num",
+                        "--max-delete", "50", "--resilient", "--recover", "--create-empty-src-dirs"]
+                if not p.get("runtime", {}).get("bisync_init"):
+                    argv.append("--resync")
+            elif mode == "move":
+                argv = ["rclone", "move", s, d, "--min-age", f"{int(p['older_than_days'])}d"]
+                if p.get("verify"):
+                    argv.append("--checksum")
+            else:
+                argv = ["rclone", "sync" if mode == "sync" else "copy", s, d]
+            argv += ["-v", "--stats", "2s", "--stats-one-line", "--stats-log-level", "NOTICE"]
+            argv += [x for e in ex for x in ("--exclude", e)]
+            if dry:
+                argv.append("--dry-run")
+        rc, out = self._exec(tr, argv)
+        return self._result(tr, engine, rc, out)
+
+    def _snap(self, tr, src_slash, dst_root, ex):
+        p, dry = tr.profile, tr.dry
+        existing = retention.list_snapshots(dst_root)
+        name = retention.snap_name()
+        part = os.path.join(dst_root, ".partial-" + name)
+        for old in [n for n in os.listdir(dst_root) if n.startswith(".partial-")]:
+            if not dry:  # a crashed run left this behind; start clean
+                shutil.rmtree(os.path.join(dst_root, old), ignore_errors=True)
+        argv = list(self.RS_BASE) + [f"--exclude={x}" for x in ex]
+        if existing:
+            argv.append(f"--link-dest={os.path.join(dst_root, existing[-1])}")
+        if dry:
+            argv.append("--dry-run")
+        argv += [src_slash, part + "/"]
+        rc, out = self._exec(tr, argv)
+        status, summary, output = self._result(tr, "rsync", rc, out)
+        if status in ("ok", "warn") and not dry:
+            os.rename(part, os.path.join(dst_root, name))
+            summary = f"Snapshot {name}: {summary}"
+            r = p["retention"]
+            tr.phase = "Pruning old snapshots"
+            removed = retention.prune(dst_root, r["daily"], r["weekly"], r["monthly"],
+                                      log=lambda m: self.log.info(m, p["name"]))
+            if removed:
+                summary += f", {len(removed)} old snapshot(s) removed"
+        return status, summary, output
+
+    def _old_files(self, root, days, excludes):
+        cutoff = time.time() - days * 86400
+        out = []
+        for dp, dn, fn in os.walk(root):
+            for f in fn:
+                full = os.path.join(dp, f)
+                rel = os.path.relpath(full, root)
+                if any(fnmatch.fnmatch(rel, e) or fnmatch.fnmatch(f, e) for e in excludes):
+                    continue
+                try:
+                    if os.lstat(full).st_mtime < cutoff:
+                        out.append(rel)
+                except OSError:
+                    pass
+        return out
+
+    def _exec(self, tr, argv):
+        self.log.info("Running: " + " ".join(argv[:2]) + " ...", tr.profile["name"])
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env,
+                                start_new_session=True)
+        tr.proc = proc
+        tail = deque(maxlen=400)
+        buf = ""
+        fd = proc.stdout.fileno()
+        while True:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            buf += chunk.decode("utf-8", "replace")
+            parts = re.split(r"[\r\n]", buf)
+            buf = parts.pop()
+            for line in parts:
+                if line.strip():
+                    tail.append(line)
+                    self._parse(tr, line)
+        if buf.strip():
+            tail.append(buf)
+            self._parse(tr, buf)
+        rc = proc.wait()
+        return rc, "\n".join(tail)
+
+    def _parse(self, tr, line):
+        m = RSYNC_PROG.match(line)
+        if m:
+            tr.bytes = int(m.group(1).replace(",", ""))
+            tr.done = human(tr.bytes)
+            tr.pct, tr.speed, tr.eta = int(m.group(2)), m.group(3), m.group(4)
+            return
+        m = RCLONE_PROG.search(line)
+        if m:
+            tr.done = f"{m.group(1)} of {m.group(2)}"
+            tr.pct, tr.speed, tr.eta = int(m.group(3)), m.group(4), m.group(5)
+            return
+        m = RCLONE_FILE.search(line)
+        if m:
+            tr.file = m.group(1)
+            if m.group(2) == "Deleted":
+                tr.deleted += 1
+            else:
+                tr.files += 1
+            return
+        m = RS_FILES.search(line)
+        if m:
+            tr.files = int(m.group(1).replace(",", ""))
+            return
+        m = RS_SIZE.search(line)
+        if m:
+            tr.bytes = int(m.group(1).replace(",", ""))
+            return
+        if line.startswith("deleting "):
+            tr.deleted += 1
+            tr.file = line
+        elif tr.profile["engine"] == "rsync" and not line.startswith(RS_SKIP) and ": " not in line[:3]:
+            tr.file = line.strip()
+
+    def _result(self, tr, engine, rc, out):
+        if tr.stopped:
+            return "stopped", "Stopped by user", out
+        parts = [f"{tr.files} file(s)"]
+        if tr.bytes:
+            parts.append(human(tr.bytes))
+        if tr.deleted:
+            parts.append(f"{tr.deleted} deleted")
+        summary = ", ".join(parts) + (" (dry run, nothing changed)" if tr.dry else "")
+        if rc == 0:
+            return "ok", summary, out
+        if engine == "rsync" and rc in (23, 24):
+            why = "some files vanished during the run" if rc == 24 else "some files could not be transferred"
+            return "warn", f"{summary}; {why}", out
+        last = out.strip().splitlines()[-1] if out.strip() else "no output"
+        return "error", f"{engine} exited with code {rc}: {last}", out
+
+    # ---- source test -----------------------------------------------
+    def test_source(self, s, wake=False):
+        steps = []
+        if s["type"] == "local":
+            ok = os.path.isdir(s["path"])
+            return {"ok": ok, "message": "Folder is available" if ok else f"{s['path']} does not exist (bind-mount it into the container)"}
+        if not power.reachable(s):
+            w = s.get("wol", {})
+            if wake and w.get("enabled"):
+                power.send_wol(w["mac"], w.get("broadcast") or "255.255.255.255")
+                if not power.wait_for(s, min(int(w.get("timeout", 300)), 300)):
+                    return {"ok": False, "message": "Host did not come up after Wake-on-LAN"}
+                steps.append("woke host")
+            elif w.get("enabled"):
+                return {"ok": False, "message": "Host is in standby. Use 'Wake and test' to send Wake-on-LAN first."}
+            else:
+                return {"ok": False, "message": f"{s['host']} is not reachable on its file-sharing port"}
+        try:
+            mp = self.mounts.acquire(s)
+        except MountError as e:
+            return {"ok": False, "message": f"Mount failed: {e}"}
+        try:
+            n = len(os.listdir(mp))
+            self._record_usage(s, mp)
+            steps.append(f"mounted, {n} item(s) at the top level")
+        finally:
+            self.mounts.release(s)
+        return {"ok": True, "message": "OK: " + ", ".join(steps) if steps else "OK: mounted and readable"}
+
+
+class Scheduler(threading.Thread):
+    def __init__(self, store, runner, logbuf):
+        super().__init__(daemon=True, name="scheduler")
+        self.store, self.runner, self.log = store, runner, logbuf
+        self.stop_evt = threading.Event()
+
+    def run(self):
+        while not self.stop_evt.wait(10):
+            try:
+                self.tick()
+            except Exception as e:  # noqa: BLE001
+                self.log.error(f"Scheduler error: {e}")
+
+    def tick(self):
+        now = time.time()
+        for p in self.store.all("profiles"):
+            mins = interval_minutes(p)
+            if not p.get("enabled", True) or not mins:
+                continue
+            nxt = p.get("runtime", {}).get("next_run")
+            if nxt is None:
+                self.store.patch_runtime("profiles", p["id"], next_run=now + mins * 60)
+                continue
+            if now >= nxt and not self.runner.is_active(p["id"]):
+                ok, _ = self.runner.start(p["id"], manual=False)
+                if not ok:  # skipped or failed to start: try again after one interval
+                    self.store.patch_runtime("profiles", p["id"], next_run=now + mins * 60)
