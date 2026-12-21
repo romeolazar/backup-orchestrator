@@ -3,7 +3,7 @@
 <h1 align="center">Backup Orchestrator</h1>
 
 <p align="center">
-Back up, sync and mirror data between your NAS devices over <b>SMB</b>, <b>NFS</b> or local folders.<br>
+Back up, sync and mirror data between your NAS devices over <b>SMB</b>, <b>NFS</b>, <b>SFTP</b> or local folders.<br>
 Wake a standby NAS with <b>Wake-on-LAN</b>, run the job, and power it off again.<br>
 One small Docker container, one page.
 </p>
@@ -25,7 +25,7 @@ One small Docker container, one page.
 
 ## Features
 
-* **Sources**: SMB shares, NFS exports (v3, 4.0 to 4.2) and folders on the Docker host. Passwords are stored encrypted.
+* **Repositories**: SMB shares, NFS exports (v3, 4.0 to 4.2), SFTP servers and folders on the Docker host, in one searchable table. Passwords are stored encrypted. SFTP signs in with a password or with the app's own SSH key and is mounted with sshfs, so the container needs `/dev/fuse` (already in the compose files).
 * **Real progress**: rsync jobs first scan what will actually be copied, then show an exact percentage, files done, speed and ETA. The activity label follows the job: Backing up, Syncing, Mirroring, Moving, Creating snapshot.
 * **Notifications**: Telegram messages and HTML e-mail summaries (SMTP) when a job starts, finishes, warns, fails or is stopped, and when a standby host is woken or powered off. Choose the events in **Settings**, and opt single profiles out. Tokens and passwords are stored encrypted. The message carries run statistics: total source size and files, files transferred and deleted, data sent, speed, duration and the free space left on the destination.
 * **Schedules**: besides fixed intervals, run on a calendar: every day, on chosen weekdays (for example every Saturday at 03:00), every N days, monthly, or with a cron expression. Times use the container time zone (`TZ`). A live preview shows the next runs.
@@ -37,20 +37,20 @@ One small Docker container, one page.
 
 | Type | What happens | Engine |
 |---|---|---|
-| Backup (incremental) | Copies new and changed files. Never deletes anything in the destination. | rsync, rclone |
-| Backup with snapshots | Each run creates a dated folder. Unchanged files are hard-linked to the previous snapshot, so only changes use space. Retention keeps the newest snapshot of the last N days, weeks and months. | rsync |
-| Sync (one-way) | The destination becomes an exact copy of the source, deletions included. | rsync, rclone |
-| Two-way mirror | Changes on both sides are propagated, including deletions. Conflicts are renamed, not lost. Aborts if more than 50% of files would be deleted. | rclone bisync |
+| Incremental | Copies new and changed files. Never deletes anything in the destination. | rsync, rclone |
+| Snapshot | Each run creates a dated folder. Unchanged files are hard-linked to the previous snapshot, so only changes use space. Retention keeps the newest snapshot of the last N days, weeks and months. | rsync |
+| Sync | The destination becomes an exact copy of the source, deletions included. | rsync, rclone |
+| Mirror | Changes on both sides are propagated, including deletions. Conflicts are renamed, not lost. Aborts if more than 50% of files would be deleted. | rclone bisync |
 | Archive | Packs the source folder into a dated `.tar.gz` in the destination (for example `Config-files_2026-12-21_030000.tar.gz`). Keeps the newest N, skips the run when nothing changed. Great for configuration files. The source is never changed. | built in |
 
-* **Automatic transfers** every 5, 15, 30, 60 or 120 minutes, a custom interval, or manual only. Each profile has an on/off switch and shows its next run.
+* **Automatic transfers**: manual, every x minutes (any number), or on a schedule (daily, weekdays, every N days, monthly or cron). Each profile has an on/off switch and shows its next run.
 * **Standby NAS**: give a source a MAC address and it is woken (Wake-on-LAN) when a job needs it, then powered off over SSH after the job. The two are independent: a host that is already running is simply used, and the power-off switch, when on, shuts it down after the job either way (unless another running job still needs it).
 * **Active transfers** with progress, speed, ETA and a Stop button. **Logs** with filters by level and profile, and the full output of every run.
 * Light and dark theme. Optional HTTP basic auth.
 
 ### Safety rules
 
-* Profiles that delete files (**Sync, Two-way mirror**) start with a **dry run**. Scheduled runs are skipped until you have run and reviewed it. Changing the source, destination, type, engine, conflict rule, age or excludes asks for a new dry run.
+* Profiles that delete files (**Sync, Mirror**) start with a **dry run**. Scheduled runs are skipped until you have run and reviewed it. Changing the source, destination, type, engine, conflict rule, age or excludes asks for a new dry run.
 * A NAS that was already running is never powered off. A NAS woken by a job stays on while another job still uses it.
 * Snapshots are written to a `.partial-*` folder and renamed only when complete.
 
@@ -81,6 +81,7 @@ Images are published for `linux/amd64` and `linux/arm64`.
 | Setting | Reason |
 |---|---|
 | `--cap-add SYS_ADMIN` and `DAC_READ_SEARCH` | Needed to mount SMB (cifs) and NFS shares inside the container. |
+| `--device /dev/fuse` | Needed only for SFTP repositories (sshfs). |
 | `network_mode: host` | Lets the Wake-on-LAN broadcast reach your LAN, and keeps NFS simple. The UI is then on port 8787 of the host (change it with `BO_PORT`). |
 | `./data:/data` | Config, encryption key, run history, logs and rclone bisync state. **Back this folder up.** |
 | Extra `-v` bind mounts | Host folders you want as **Local** sources, for example `/volume1/usb-backup:/host/usb-backup`. |
@@ -155,3 +156,7 @@ Publish a multi-arch image (maintainers): `docker login`, then `scripts/publish.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.

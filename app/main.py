@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, browse, power, schedule
+from . import __version__, browse, power, schedule, sshkey
 from .notify import Notifier
 from .logbuf import LogBuf
 from .mounts import MountError, Mounts
@@ -148,8 +148,14 @@ def state():
 # ---- sources ---------------------------------------------------------
 @app.post("/api/sources")
 def create_source(body: dict):
+    # "Add share on this host": reuse the saved passwords of an existing repository on the same host
+    base = {}
+    if body.get("copy_from"):
+        src = store.get("sources", str(body["copy_from"])) or {}
+        base = {"password_enc": src.get("password_enc", ""),
+                "poweroff": {"password_enc": (src.get("poweroff") or {}).get("password_enc", "")}}
     try:
-        s = clean_source(body, store.secrets)
+        s = clean_source(body, store.secrets, base or None)
     except ValidationError as e:
         bad(str(e))
     store.put("sources", s)
@@ -411,13 +417,8 @@ def telegram_chats(body: dict):
 # ---- ssh key for power-off commands -----------------------------------
 @app.get("/api/ssh-key")
 def ssh_key():
-    d = os.path.join(DATA, "ssh")
-    key = os.path.join(d, "id_ed25519")
-    if not os.path.exists(key):
-        os.makedirs(d, mode=0o700, exist_ok=True)
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "backup-orchestrator", "-f", key], check=True)
-    with open(key + ".pub") as f:
-        return {"public_key": f.read().strip(), "private_key_path": key}
+    key, pub = sshkey.ensure()
+    return {"public_key": pub, "private_key_path": key}
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True), name="ui")

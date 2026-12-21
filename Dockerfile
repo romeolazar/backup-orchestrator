@@ -2,7 +2,7 @@ FROM python:3.12-slim-bookworm
 
 ARG TARGETARCH
 RUN apt-get update \
- && apt-get install -y --no-install-recommends rsync cifs-utils nfs-common smbclient openssh-client sshpass curl unzip ca-certificates tzdata procps \
+ && apt-get install -y --no-install-recommends rsync cifs-utils nfs-common smbclient openssh-client sshpass sshfs curl unzip ca-certificates tzdata procps \
  && rm -rf /var/lib/apt/lists/*
 
 # Current rclone release (Debian's is too old for bisync conflict handling)

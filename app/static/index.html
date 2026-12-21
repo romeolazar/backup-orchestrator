@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Backup Orchestrator</title>
 <link rel="icon" id="favicon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 <script src="theme.js"></script>
 </head>
@@ -19,16 +19,23 @@
   </div>
   <div class="row">
     <button class="ibtn" id="settingsBtn" type="button" title="Settings" aria-label="Settings"></button>
-    <button class="btn pri" type="button" data-act="add-source">+ Add repository</button>
   </div>
 </header>
 
 <section>
   <div class="sec">
     <div><h2>Repositories</h2><button class="info" type="button" data-info="repos" aria-label="About repositories">i</button></div>
-    <button class="ibtn" id="repoAll" type="button"></button>
   </div>
-  <div id="sources" class="grid repos"></div>
+  <div class="card flush">
+    <div class="tools">
+      <span class="ctl"><input type="text" id="repoQ" placeholder="Search…" aria-label="Search repositories" autocomplete="off"><span class="ico" id="icoSearch"></span></span>
+      <span class="ctl"><select id="repoStatus" aria-label="Filter by status"><option value="">All status</option><option value="ok">Online</option><option value="standby">Standby</option><option value="err">Problem</option></select><span class="ico ico-chev"></span></span>
+      <span class="ctl"><select id="repoType" aria-label="Filter by type"><option value="">All types</option><option value="smb">SMB</option><option value="nfs">NFS</option><option value="sftp">SFTP</option><option value="local">LOCAL</option></select><span class="ico ico-chev"></span></span>
+      <span class="grow"></span><span class="small mute" id="repoCount"></span>
+      <button class="btn pri" type="button" data-act="add-source">+ Add repository</button>
+    </div>
+    <div class="scroll"><table class="rtab"><thead><tr><th>Name</th><th>Type</th><th>Address</th><th>Power</th><th>Used</th><th>Status</th><th></th></tr></thead><tbody id="sources"></tbody></table></div>
+  </div>
 </section>
 
 <section id="transfersSec" hidden>
@@ -70,27 +77,33 @@
 <dialog id="srcDlg"><form method="dialog" class="dlg" id="srcForm" onsubmit="return false">
   <h3 id="srcTitle">New repository</h3>
   <div><span class="l">Type</span><div class="row" id="srcTypes">
-    <button class="btn" type="button" data-type="smb">SMB share</button>
-    <button class="btn" type="button" data-type="nfs">NFS share</button>
-    <button class="btn" type="button" data-type="local">Local folder</button></div></div>
+    <button class="btn" type="button" data-type="smb">SMB</button>
+    <button class="btn" type="button" data-type="nfs">NFS</button>
+    <button class="btn" type="button" data-type="sftp">SFTP</button>
+    <button class="btn" type="button" data-type="local">LOCAL</button></div></div>
   <div class="fields">
     <div><label class="l" for="s_name">Name</label><input type="text" id="s_name" placeholder="NAS-B"></div>
-    <div data-for="smb nfs"><label class="l" for="s_host">Host / IP</label><input type="text" id="s_host" class="mono" placeholder="10.0.10.12"></div>
-    <div data-for="smb nfs"><label class="l" for="s_share" id="s_share_l">Share name</label><div class="inrow"><input type="text" id="s_share" class="mono"><button class="btn" type="button" id="shareBrowse">Browse…</button></div></div>
+    <div data-for="smb nfs sftp"><label class="l" for="s_host">Host / IP</label><input type="text" id="s_host" class="mono" placeholder="10.0.10.12"></div>
+    <div data-for="smb nfs sftp"><label class="l" for="s_share" id="s_share_l">Share name</label><div class="inrow"><input type="text" id="s_share" class="mono"><button class="btn" type="button" id="shareBrowse">Browse…</button></div></div>
+    <div class="wide"><label class="l" for="s_group">Group (optional)</label><input type="text" id="s_group" list="groupList" placeholder="Same group = same machine: listed together, powered off only when none is in use"><datalist id="groupList"></datalist></div>
     <div data-for="local" class="wide"><label class="l" for="s_path">Path inside the container</label><div class="inrow"><input type="text" id="s_path" class="mono" placeholder="/host/usb-backup"><button class="btn" type="button" id="pathBrowse">Browse…</button></div></div>
   </div>
-  <div class="fields" data-for="smb">
+  <div class="fields" data-for="smb sftp">
+    <div data-for="sftp"><label class="l" for="s_port">Port</label><input type="number" id="s_port" min="1" max="65535" value="22"></div>
     <div><label class="l" for="s_user">Username</label><input type="text" id="s_user" autocomplete="off"></div>
     <div><label class="l" for="s_pass">Password</label><input type="password" id="s_pass" autocomplete="new-password"></div>
-    <div><label class="l" for="s_domain">Domain (optional)</label><input type="text" id="s_domain"></div>
-    <div><label class="l" for="s_smbv">SMB version</label><select id="s_smbv"><option>3.1.1</option><option>3.0</option><option>2.1</option><option>2.0</option><option>1.0</option></select></div>
+    <div data-for="smb"><label class="l" for="s_domain">Domain (optional)</label><input type="text" id="s_domain"></div>
+    <div data-for="smb"><label class="l" for="s_smbv">SMB version</label><select id="s_smbv"><option>3.1.1</option><option>3.0</option><option>2.1</option><option>2.0</option><option>1.0</option></select></div>
   </div>
+  <div data-for="sftp" class="mute small" style="line-height:1.6">Leave the password empty to sign in with the app's own SSH key: copy its public key to <span class="mono">~/.ssh/authorized_keys</span> on the server.
+    <button class="btn sm" type="button" id="sshKeyBtn2" style="margin-left:6px">Show SSH public key</button><pre class="mono small" id="sshKey2" hidden style="white-space:pre-wrap;word-break:break-all"></pre>
+    SFTP is mounted with FUSE, so the container needs <span class="mono">devices: ["/dev/fuse:/dev/fuse"]</span> (already in docker-compose.yml).</div>
   <div class="fields" data-for="nfs">
     <div><label class="l" for="s_nfsv">NFS version</label><select id="s_nfsv"><option>4.2</option><option>4.1</option><option>4.0</option><option>3</option></select></div>
     <div class="wide"><label class="l" for="s_opts">Mount options</label><input type="text" id="s_opts" class="mono" placeholder="rw,hard,noatime"></div>
   </div>
   <p class="mute small" data-for="local">The folder must be bind-mounted into the container (see docker-compose.yml).</p>
-  <div class="sep" data-for="smb nfs">
+  <div class="sep" data-for="smb nfs sftp">
     <label class="chk"><span class="switch"><input type="checkbox" id="s_wol"><i></i></span> Standby host: wake it with Wake-on-LAN when a job needs it</label>
     <div class="fields" id="wolFields">
       <div><label class="l" for="s_mac">MAC address</label><input type="text" id="s_mac" class="mono" placeholder="00:11:32:A4:5C:19"></div>
@@ -144,11 +157,10 @@
     <div class="bt"><span class="num">3</span><h4>When</h4><button class="info" type="button" data-info="when" aria-label="About scheduling">i</button></div>
     <div class="fields">
       <div><label class="l" for="p_interval">Run</label><select id="p_interval">
-        <option value="off">Manual only</option>
-        <option value="5">Every 5 minutes</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option>
-        <option value="60">Every 60 minutes</option><option value="120">Every 120 minutes</option><option value="custom">Every … minutes</option>
-        <option value="schedule">On a schedule (day and time)</option></select></div>
-      <div id="f_custom"><label class="l" for="p_custom">Every (minutes)</label><input type="number" id="p_custom" min="1" value="45"></div>
+        <option value="off">Manual</option>
+        <option value="custom">Every x minutes</option>
+        <option value="schedule">Schedule</option></select></div>
+      <div id="f_custom"><label class="l" for="p_custom">Minutes</label><input type="number" id="p_custom" min="1" max="100000" value="60"></div>
     </div>
     <div id="f_sched" class="sched">
       <div class="fields">

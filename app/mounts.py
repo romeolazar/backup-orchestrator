@@ -3,6 +3,8 @@ import os
 import subprocess
 import threading
 
+from . import sshkey
+
 
 class MountError(RuntimeError):
     pass
@@ -61,8 +63,8 @@ class Mounts:
                 self.refs[src["id"]] = n
 
     # -- internals -------------------------------------------------
-    def _run(self, argv):
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    def _run(self, argv, stdin=None):
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=60, input=stdin)
         if r.returncode != 0:
             raise MountError((r.stderr or r.stdout).strip() or f"{argv[0]} exited with {r.returncode}")
 
@@ -91,8 +93,33 @@ class Mounts:
                     os.remove(cred)
                 except OSError:
                     pass
+        elif src["type"] == "sftp":
+            self._sshfs(src, mp, extra)
         else:
             self._run(["mount", "-t", "nfs", f"{src['host']}:{src['share']}", mp, "-o", nfs_options(src["version"], extra)])
+
+    def _sshfs(self, src, mp, extra):
+        """SFTP over FUSE. Signs in with the saved password, or with the app's SSH key when there is none."""
+        if not os.path.exists("/dev/fuse"):
+            raise MountError("SFTP needs the FUSE device: add  devices: [\"/dev/fuse:/dev/fuse\"]  to the container (see docker-compose.yml)")
+        d, key = sshkey.paths()
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        opts = ["reconnect", "ServerAliveInterval=15", "ServerAliveCountMax=3", "StrictHostKeyChecking=accept-new",
+                f"UserKnownHostsFile={os.path.join(d, 'known_hosts')}"]
+        pw = self.store.secrets.dec(src.get("password_enc")) if src.get("password_enc") else ""
+        if pw:
+            opts.append("password_stdin")
+        else:
+            sshkey.ensure()
+            opts += [f"IdentityFile={key}", "IdentitiesOnly=yes", "PasswordAuthentication=no"]
+        if extra:
+            opts.append(extra)
+        try:
+            self._run(["sshfs", f"{src['username']}@{src['host']}:{src['share']}", mp, "-p", str(src.get("port") or 22), "-o", ",".join(opts)],
+                      stdin=(pw + "\n") if pw else None)
+        except MountError as e:
+            how = "the password" if pw else "the app's SSH key (is its public key in authorized_keys?)"
+            raise MountError(f"SFTP sign-in to {src['host']} failed ({e}). Check the username, {how}, the port and that SFTP is enabled on the server") from None
 
     def _umount(self, mp):
         if not os.path.ismount(mp):

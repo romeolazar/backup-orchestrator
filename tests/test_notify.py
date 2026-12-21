@@ -11,7 +11,7 @@ from app.validate import clean_profile, clean_source
 
 
 def ctx(**kw):
-    base = {"name": "Videos <x>", "mode_label": "Sync (one-way)", "route": "A:/v → B:/v", "summary": "12 file(s)",
+    base = {"name": "Videos <x>", "mode_label": "Sync", "route": "A:/v → B:/v", "summary": "12 file(s)",
             "files": 12, "bytes": 5 * 1024 ** 3, "deleted": 1, "started": time.time() - 3700, "ended": time.time(),
             "dry": False, "manual": False, "woke": ["NUC"], "poweroff": ["NUC"], "output_tail": "boom\nline <b>"}
     base.update(kw)

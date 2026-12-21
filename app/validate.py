@@ -9,7 +9,7 @@ MODES = ("backup", "snap", "sync", "mirror", "archive", "move")  # "move" only f
 ENGINES = ("rsync", "rclone", "tar")
 DESTRUCTIVE = ("sync", "mirror", "move")  # first run is always a dry run
 INTERVALS = ("5", "15", "30", "60", "120", "custom", "schedule", "off")
-SRC_TYPES = ("smb", "nfs", "local")
+SRC_TYPES = ("smb", "nfs", "sftp", "local")
 
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._:-]*[A-Za-z0-9])?$")
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
@@ -61,9 +61,10 @@ def clean_source(body, secrets, existing=None):
     existing = existing or {}
     t = body.get("type")
     if t not in SRC_TYPES:
-        raise ValidationError("Type must be smb, nfs or local")
+        raise ValidationError("Type must be smb, nfs, sftp or local")
     s = {"id": existing.get("id") or new_id(), "type": t, "name": _text(body.get("name"), "Name", 60),
-         "runtime": existing.get("runtime", {})}
+         "runtime": existing.get("runtime", {}),
+         "group": _text(body.get("group"), "Group", 60, required=False)}
     if t == "local":
         p = clean_path(body.get("path"))
         if p == "/":
@@ -74,8 +75,15 @@ def clean_source(body, secrets, existing=None):
         if not HOST_RE.match(host):
             raise ValidationError("Host is not a valid name or IP")
         s["host"] = host
-        share = _text(body.get("share"), "Share" if t == "smb" else "Export path", 200)
-        if t == "smb":
+        share = _text(body.get("share") or ("/" if t == "sftp" else ""), {"smb": "Share", "nfs": "Export path"}.get(t, "Remote path"), 200)
+        if t == "sftp":
+            s["share"] = clean_path(share)
+            s["port"] = _int(body.get("port"), 1, 65535, "Port", 22)
+            s["username"] = _text(body.get("username"), "Username", 80)
+            pw = body.get("password")
+            s["password_enc"] = secrets.enc(pw) if pw else existing.get("password_enc", "")
+            s["version"] = ""
+        elif t == "smb":
             if any(c in share for c in '\\:*?"<>|') or share.startswith("/"):
                 raise ValidationError("Share name is invalid")
             s["share"] = share
@@ -129,9 +137,9 @@ def clean_profile(body, source_ids, existing=None):
     if engine not in ENGINES:
         raise ValidationError("Unknown engine")
     if mode == "snap" and engine != "rsync":
-        raise ValidationError("Backup with snapshots needs the rsync engine")
+        raise ValidationError("Snapshot needs the rsync engine")
     if mode == "mirror" and engine != "rclone":
-        raise ValidationError("Two-way mirror needs the rclone engine")
+        raise ValidationError("Mirror needs the rclone engine")
     ends = {}
     for k in ("src", "dst"):
         e = body.get(k) or {}

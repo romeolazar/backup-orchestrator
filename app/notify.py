@@ -189,7 +189,7 @@ class Notifier:
     def test(self, channel, body):
         """Send a sample message with unsaved form values merged over the saved ones."""
         c = self.cfg()
-        sample = {"name": "Test profile", "mode_label": "Backup (incremental)", "route": "NAS-A:/data → NAS-B:/backup",
+        sample = {"name": "Test profile", "mode_label": "Incremental", "route": "NAS-A:/data → NAS-B:/backup",
                   "summary": "This is a test message from Backup Orchestrator.", "files": 12, "bytes": 3 * 1024 ** 3,
                   "deleted": 0, "started": time.time() - 134, "ended": time.time(), "dry": False, "manual": True,
                   "woke": [], "poweroff": [], "output_tail": "", "dst_name": "NAS-B",

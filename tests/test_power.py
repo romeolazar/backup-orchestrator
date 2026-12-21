@@ -103,3 +103,41 @@ def test_nfs3_gets_nolock_by_default():
     assert nfs_options("3", "rw,nolock") == "vers=3,rw,nolock"
     assert nfs_options("3", "rw,lock") == "vers=3,rw,lock"
     assert nfs_options("4.2") == "vers=4.2,rw,hard,noatime"
+
+
+def test_same_machine_by_host_or_group():
+    from app.runner import same_machine
+    a = {"id": "1", "type": "smb", "host": "192.168.11.10", "group": "NUC"}
+    b = {"id": "2", "type": "smb", "host": "nuc.hmsc.ro", "group": "NUC"}
+    c = {"id": "3", "type": "smb", "host": "192.168.11.10", "group": ""}
+    d = {"id": "4", "type": "nfs", "host": "192.168.11.4", "group": ""}
+    loc = {"id": "5", "type": "local", "path": "/x"}
+    assert same_machine(a, b) and same_machine(a, c) and not same_machine(a, d) and not same_machine(a, loc)
+    assert not same_machine(a, None)
+
+
+def test_group_is_saved_and_credentials_can_be_copied(tmp_path):
+    from app.store import Secrets
+    from app.validate import clean_source
+    sec = Secrets(str(tmp_path))
+    one = clean_source({"type": "smb", "name": "Tank", "host": "10.0.0.5", "share": "Tank", "username": "u", "password": "pw",
+                        "group": " NUC "}, sec)
+    assert one["group"] == "NUC"
+    two = clean_source({"type": "smb", "name": "Data", "host": "10.0.0.5", "share": "Data", "username": "u", "group": "NUC"},
+                       sec, {"password_enc": one["password_enc"]})
+    assert sec.dec(two["password_enc"]) == "pw" and two["id"] != one["id"]
+
+
+def test_host_stays_on_while_another_share_of_it_is_in_use(tmp_path, monkeypatch):
+    runner, p, state, marker, share = build(tmp_path, monkeypatch, host_up=True)
+    sc = [s for s in runner.store.all("sources") if s["type"] == "smb"][0]
+    twin = clean_source({"type": "smb", "name": "C2", "host": sc["host"], "share": "other", "username": "u", "password": "p"}, runner.store.secrets)
+    runner.store.put("sources", twin)
+
+    class Fake:  # another running job that uses the second share of the same host
+        sources = {twin["id"]}
+        profile = {"id": "other-job"}
+    runner.active["x"] = Fake()
+    r = finish(runner, p)
+    assert r["status"] == "ok", r
+    assert not marker.exists()  # left running: the same machine is still in use

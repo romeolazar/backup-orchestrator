@@ -29,8 +29,8 @@ RS_SKIP = ("Number of", "Total ", "sent ", "total size", "File list", "Literal",
 
 
 VERBS = {"backup": "Backing up", "snap": "Creating snapshot", "sync": "Syncing", "mirror": "Mirroring", "move": "Moving", "archive": "Archiving"}
-MODE_LABEL = {"backup": "Backup (incremental)", "snap": "Backup with snapshots", "sync": "Sync (one-way)",
-              "mirror": "Two-way mirror", "move": "Move old files", "archive": "Archive (tar.gz)"}
+MODE_LABEL = {"backup": "Incremental", "snap": "Snapshot", "sync": "Sync",
+              "mirror": "Mirror", "move": "Move old files", "archive": "Archive (tar.gz)"}
 PRESCAN = os.environ.get("BO_PRESCAN", "1") != "0"
 
 
@@ -96,6 +96,15 @@ class Transfer:
                 "route": route, "dry": self.dry, "phase": self.phase, "pct": self.pct, "file": self.file,
                 "speed": self.speed, "eta": self.eta, "done": self.done, "started": self.started,
                 "files_done": self.files_done, "total_files": self.total_files, "total_bytes": self.total_bytes}
+
+
+def same_machine(a, b):
+    """Two repositories on one host (same address, or the same group) share its power state."""
+    if not a or not b or a["type"] == "local" or b["type"] == "local":
+        return False
+    if a["id"] == b["id"] or a.get("host", "").lower() == b.get("host", "").lower():
+        return True
+    return bool(a.get("group")) and a.get("group") == b.get("group")
 
 
 class Runner:
@@ -301,7 +310,8 @@ class Runner:
                 self.log.info(f"{s['name']}: already off, nothing to power off", name)
                 continue
             with self.lock:
-                busy = any(o is not tr and s["id"] in o.sources for o in self.active.values())
+                others = [i for o in self.active.values() if o is not tr for i in o.sources]
+            busy = any(same_machine(s, self.store.get("sources", i)) for i in others)
             if busy:
                 self.log.info(f"{s['name']}: left running, another job is still using it", name)
                 continue

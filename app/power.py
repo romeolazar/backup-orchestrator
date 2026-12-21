@@ -34,7 +34,8 @@ def reachable(src, timeout=2.0):
     """True if the NAS answers on its file-sharing port (or SSH)."""
     if src["type"] == "local":
         return True
-    ports = PORTS.get(src["type"], []) + [22]
+    first = [int(src.get("port") or 22)] if src["type"] == "sftp" else PORTS.get(src["type"], [])
+    ports = first + [22]
     return any(tcp_open(src["host"], p, timeout) for p in ports)
 
 

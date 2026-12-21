@@ -6,8 +6,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const MODES = {
   backup: {
     icon: "copy", tag: 'Copy new and changed files', summary: 'Copies new and changed files. Nothing is ever deleted in the destination.',
-    label: "Backup (incremental)", engines: ["rsync", "rclone"],
-    title: "Backup (incremental)",
+    label: "Incremental", engines: ["rsync", "rclone"],
+    title: "Incremental",
     lines: [
       "Copies new and changed files from the source to the destination.",
       "Nothing is ever deleted in the destination: a file you remove from the source stays in the backup.",
@@ -16,8 +16,8 @@ const MODES = {
   },
   snap: {
     icon: "layers", tag: 'Dated snapshots with retention', summary: 'Each run creates a dated, space-efficient snapshot. Old snapshots are pruned by your retention rule.',
-    label: "Backup with snapshots", engines: ["rsync"],
-    title: "Backup with snapshots",
+    label: "Snapshot", engines: ["rsync"],
+    title: "Snapshot",
     lines: [
       "Each run creates a dated folder in the destination, for example 2026-12-21_023000.",
       "Files that did not change are hard-linked to the previous snapshot, so only changes use extra space, yet every snapshot looks like a full copy.",
@@ -27,8 +27,8 @@ const MODES = {
   },
   sync: {
     icon: "sync", tag: 'Exact one-way copy', summary: 'Makes the destination an exact copy of the source, including deletions. The first run is a dry run.',
-    label: "Sync (one-way)", engines: ["rsync", "rclone"],
-    title: "Sync (one-way)",
+    label: "Sync", engines: ["rsync", "rclone"],
+    title: "Sync",
     lines: [
       "Makes the destination an exact copy of the source.",
       "Files deleted or renamed in the source are also deleted in the destination.",
@@ -38,8 +38,8 @@ const MODES = {
   },
   mirror: {
     icon: "mirror", tag: 'Changes flow both ways', summary: 'Changes on either side are copied to the other, including deletions. The first run is a dry run.',
-    label: "Two-way mirror", engines: ["rclone"],
-    title: "Two-way mirror",
+    label: "Mirror", engines: ["rclone"],
+    title: "Mirror",
     lines: [
       "Changes on either side are copied to the other side, including deletions and renames.",
       "If the same file changed on both sides, the conflict rule decides which version wins. The other version is renamed, not deleted.",
@@ -74,7 +74,7 @@ const MODES = {
     ],
   },
 };
-const INTERVAL_LABEL = { 5: "Every 5 min", 15: "Every 15 min", 30: "Every 30 min", 60: "Every 60 min", 120: "Every 120 min", off: "Manual only" };
+const INTERVAL_LABEL = { 5: "Every 5 min", 15: "Every 15 min", 30: "Every 30 min", 60: "Every 60 min", 120: "Every 120 min", off: "Manual" };
 
 const IC = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -82,6 +82,8 @@ const IC = {
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   test: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   chev: '<path d="m6 9 6 6 6-6"/>',
   play: '<path d="M6 4l14 8-14 8z"/>',
@@ -96,6 +98,7 @@ const IC = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>',
   smb: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>',
+  sftp: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
   nfs: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   local: '<path d="M22 12H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/><path d="M6 16h.01M10 16h.01"/>',
 };
@@ -103,8 +106,6 @@ const svg = (n, sz = 20) => `<svg class="ic" width="${sz}" height="${sz}" viewBo
 const ibtn = (act, id, icon, label, { cls = "", off = false } = {}) => `<button class="ibtn sm ${cls}" data-act="${act}" data-id="${id}" title="${label}" aria-label="${label}"${off ? " disabled" : ""}>${svg(icon, 18)}</button>`;
 
 let S = { sources: [], profiles: [], transfers: [], now: 0 };
-const collapsed = new Set(JSON.parse(localStorage.getItem("bo-collapsed") || "[]"));
-const saveCollapsed = () => localStorage.setItem("bo-collapsed", JSON.stringify([...collapsed]));
 let logLevel = "All", logProfile = "";
 const lastHtml = {};
 
@@ -150,32 +151,50 @@ const STATUS = {
   offline: ["Offline", "err"], missing: ["Folder missing", "err"],
 };
 function addr(s) {
+  if (s.type === "sftp") return `sftp://${s.username}@${s.host}${s.port && s.port !== 22 ? ":" + s.port : ""}${s.share}`;
   return s.type === "smb" ? `//${s.host}/${s.share}` : s.type === "nfs" ? `${s.host}:${s.share}` : s.path;
 }
+// A card per host: repositories with the same group (or, by default, the same host or "Docker host") sit together.
+function groupOf(s) { return (s.group || "").trim() || (s.type === "local" ? "Docker host" : s.host); }
+function groupList() {
+  const m = new Map();
+  S.sources.forEach((s) => { const k = groupOf(s).toLowerCase(); if (!m.has(k)) m.set(k, { key: "g:" + k, name: groupOf(s), items: [] }); m.get(k).items.push(s); });
+  return [...m.values()];
+}
+$("#icoSearch").innerHTML = svg("search", 16);
+$$(".ico-chev").forEach((e) => { e.innerHTML = svg("chev", 16); });
+let repoFilter = { q: "", status: "", type: "" };
+function statusGroup(s) {
+  const cls = (STATUS[s.status] || [0, "idle"])[1];
+  return cls === "ok" ? "ok" : s.status === "standby" ? "standby" : cls === "err" ? "err" : "";
+}
 function renderSources() {
-  if (!S.sources.length) return `<div class="card empty" style="flex:1">No repositories yet. Add an SMB share, an NFS export or a local folder to begin.</div>`;
-  return S.sources.map((s) => {
+  const all = S.sources.slice().sort((x, y) => groupOf(x).toLowerCase().localeCompare(groupOf(y).toLowerCase()));
+  const q = repoFilter.q.trim().toLowerCase();
+  const list = all.filter((s) => (!repoFilter.type || s.type === repoFilter.type) && (!repoFilter.status || statusGroup(s) === repoFilter.status)
+    && (!q || [s.name, s.group, addr(s), s.type].join(" ").toLowerCase().includes(q)));
+  const n = list.length === all.length ? `${all.length} repositor${all.length === 1 ? "y" : "ies"}` : `${list.length} of ${all.length}`;
+  if ($("#repoCount").textContent !== n) $("#repoCount").textContent = n;
+  if (!all.length) return `<tr><td colspan="7" class="empty">No repositories yet. Add an SMB share, an NFS export or a local folder to begin.</td></tr>`;
+  if (!list.length) return `<tr><td colspan="7" class="empty">No repository matches the filters.</td></tr>`;
+  return list.map((s) => {
     const [label, cls] = STATUS[s.status] || [s.status, "idle"];
-    const type = s.type === "local" ? "Local" : `${s.type.toUpperCase()} ${s.version}`;
+    const type = s.type === "local" ? "LOCAL" : s.type === "sftp" ? "SFTP" : `${s.type.toUpperCase()} ${s.version}`;
     let power = s.type === "local" ? "Docker host" : "Always on";
     if (s.wol && s.wol.enabled) power = s.poweroff.enabled ? "WoL · power-off after job" : "WoL";
     const u = s.usage;
-    const usage = u ? `<div><div class="split small mute" style="margin-bottom:6px"><span>Used</span><span>${bytes(u.used)} / ${bytes(u.total)}</span></div>
-      <div class="track" style="height:6px"><div class="fill" style="width:${Math.min(100, Math.round(u.used / u.total * 100))}%"></div></div></div>`
-      : `<div class="small mute">Usage shows after the first mount</div>`;
-    const open = !collapsed.has(s.id);
-    return `<div class="card repo">
-      <button class="repohead" type="button" data-act="toggle-repo" data-id="${s.id}" aria-expanded="${open}" aria-label="${esc(s.name)}, ${label}">
-        <span class="rico">${svg(s.type, 22)}</span>
-        <span class="rname"><b>${esc(s.name)}</b>${open ? `<span class="mono small" style="word-break:break-all;color:var(--ink2)">${esc(addr(s))}</span>` : ""}</span>
-        <span class="badge b-${cls}">${label}</span><span class="chev">${svg("chev", 18)}</span>
-      </button>
-      ${open ? `<div class="repobody">
-        <div class="row" style="gap:6px"><span class="badge b-run">${esc(type)}</span><span class="badge ${power.startsWith("WoL") ? "b-warn" : "b-idle"}">${esc(power)}</span></div>
-        ${usage}
-        <div class="acts">${ibtn("test-source", s.id, "test", "Test connection")}${ibtn("edit-source", s.id, "edit", "Edit repository")}</div>
-      </div>` : ""}
-    </div>`;
+    const used = u ? `<div class="useb"><div class="track" style="height:6px"><div class="fill" style="width:${Math.min(100, Math.round(u.used / u.total * 100))}%"></div></div>
+      <span class="small mute">${bytes(u.used)} / ${bytes(u.total)}</span></div>` : `<span class="small mute">after first mount</span>`;
+    const dflt = s.type === "local" ? "Docker host" : s.host;
+    const where = s.group && s.group.toLowerCase() !== dflt.toLowerCase() ? `<div class="small mute">${esc(s.group)}</div>` : "";
+    return `<tr>
+      <td><div class="nm"><span class="rico">${svg(s.type, 18)}</span><span><b>${esc(s.name)}</b>${where}</span></div></td>
+      <td><span class="badge b-run">${esc(type)}</span></td>
+      <td class="mono small" style="word-break:break-all">${esc(addr(s))}</td>
+      <td><span class="badge ${power.startsWith("WoL") ? "b-warn" : "b-idle"}">${esc(power)}</span></td>
+      <td>${used}</td>
+      <td><span class="badge b-${cls}">${label}</span></td>
+      <td><div class="acts">${ibtn("test-source", s.id, "test", "Test connection")}${ibtn("edit-source", s.id, "edit", "Edit repository")}</div></td></tr>`;
   }).join("");
 }
 function renderTransfers() {
@@ -184,7 +203,7 @@ function renderTransfers() {
     const files = t.total_files != null ? `${t.files_done} of ${t.total_files} files` : "";
     const stats = [t.done, files, t.speed, t.eta && "ETA " + t.eta].filter(Boolean).join(" · ");
     return `<div class="card">
-      <div class="split"><div><h3 style="font:600 16px Inter,sans-serif">${esc(t.name)} ${t.dry ? '<span class="badge b-warn">dry run</span>' : ""}</h3>
+      <div class="split"><div><h3 style="font:600 16px var(--font)">${esc(t.name)} ${t.dry ? '<span class="badge b-warn">dry run</span>' : ""}</h3>
         <div class="mono small" style="margin-top:4px;color:var(--ink2)">${esc(t.route)} · ${esc(t.engine === "tar" ? "tar.gz" : t.engine)}</div></div>
         <button class="btn sm danger" data-act="stop" data-id="${t.id}">${svg("stop", 14)}Stop</button></div>
       <div><div class="split" style="font-weight:600;margin-bottom:6px"><span>${esc(t.phase)}</span><span class="eta">${t.pct == null ? "" : t.pct + "%"}</span></div>
@@ -193,19 +212,33 @@ function renderTransfers() {
     </div>`;
   }).join("");
 }
+// Compact age that stays short for months: 5m, 1h, 3d, 3mo, 2y
+function agoShort(ts) {
+  const s = Math.max(0, S.now - ts);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 30 * 86400) return `${Math.floor(s / 86400)}d ago`;
+  if (s < 365 * 86400) return `${Math.floor(s / (30 * 86400))}mo ago`;
+  return `${Math.floor(s / (365 * 86400))}y ago`;
+}
 function lastRunBadge(p) {
   const r = p.last_run;
   if (p.active) return `<span class="badge b-run">Running now</span>`;
   if (p.needs_dry_run && !r) return `<span class="badge b-warn">Needs dry run</span>`;
   if (!r) return `<span class="badge b-idle">Never run</span>`;
-  const cls = { ok: "ok", warn: "warn", error: "err", stopped: "idle" }[r.status] || "idle";
-  const word = { ok: "OK", warn: "Warning", error: "Failed", stopped: "Stopped" }[r.status] || r.status;
-  return `<button class="link" data-act="run-output" data-id="${r.id}" title="Show output"><span class="badge b-${cls}">${word}${r.dry ? " (dry)" : ""} · ${ago(r.ended)}</span></button>`;
+  const word = { ok: "Finished OK", warn: "Finished with warnings", error: "Failed", stopped: "Stopped" }[r.status] || r.status;
+  const t = agoShort(r.ended) + (r.dry ? " · dry" : "");
+  const label = `${word}${r.dry ? " (dry run)" : ""}, ${agoShort(r.ended)}`;
+  // OK is plain text; only problems get a colour: yellow for warnings, red for failures
+  const inner = r.status === "warn" ? `<span class="badge b-warn">${t}</span>` : r.status === "error" ? `<span class="badge b-err">${t}</span>`
+    : r.status === "stopped" ? `<span class="badge b-idle">${t}</span>` : `<span class="lr">${t}</span>`;
+  return `<button class="link" data-act="run-output" data-id="${r.id}" title="${label}. Show output" aria-label="${label}. Show output">${inner}</button>`;
 }
 function renderProfiles() {
   if (!S.profiles.length) return `<div class="empty">No profiles yet. A profile says what to copy from one source to another, and when.</div>`;
   const rows = S.profiles.map((p) => {
-    const auto = p.interval === "schedule" ? p.schedule_text : p.interval === "off" ? "Manual only" : p.interval === "custom" ? `Every ${p.custom_minutes} min` : INTERVAL_LABEL[p.interval];
+    const auto = p.interval === "schedule" ? p.schedule_text : p.interval === "off" ? "Manual" : p.interval === "custom" ? `Every ${p.custom_minutes} min` : INTERVAL_LABEL[p.interval];
     const next = p.enabled && p.next_run && !p.active ? `<div class="small mute">next ${inTime(p.next_run)}</div>` : "";
     const warn = p.needs_dry_run ? `<div class="small" style="color:var(--warn-fg)">Run a dry run first</div>` : "";
     return `<tr>
@@ -229,14 +262,7 @@ function renderSummary() {
   if (lastBad) parts.push(`${lastBad} with warnings or errors`);
   $("#summary").textContent = parts.join(" · ");
 }
-function renderRepoAll() {
-  const anyOpen = S.sources.some((s) => !collapsed.has(s.id));
-  const b = $("#repoAll"), label = anyOpen ? "Collapse all" : "Expand all";
-  b.hidden = S.sources.length < 2; b.title = label; b.setAttribute("aria-label", label);
-  const h = `${svg("chev", 18)}`; if (lastHtml.repoAll !== h + anyOpen) { lastHtml.repoAll = h + anyOpen; b.innerHTML = h; b.querySelector("svg").style.transform = anyOpen ? "" : "rotate(-90deg)"; }
-}
 function render() {
-  renderRepoAll();
   setHtml("#sources", renderSources());
   setHtml("#transfers", renderTransfers());
   $("#transfersSec").hidden = !S.transfers.length;
@@ -269,37 +295,45 @@ function showSrcType(t) {
   srcType = t;
   $$("#srcTypes button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.type === t));
   $$("#srcForm [data-for]").forEach((e) => { e.hidden = !e.dataset.for.split(" ").includes(t); });
-  $("#s_share_l").textContent = t === "nfs" ? "Export path" : "Share name";
-  $("#s_share").placeholder = t === "nfs" ? "/volume1/data" : "backups";
+  $("#s_share_l").textContent = t === "nfs" ? "Export path" : t === "sftp" ? "Remote path" : "Share name";
+  $("#s_share").placeholder = t === "nfs" ? "/volume1/data" : t === "sftp" ? "/home/user" : "backups";
+  $("#shareBrowse").hidden = t === "sftp";
   $("#wolFields").hidden = !$("#s_wol").checked;
   $("#poFields").hidden = !$("#s_po").checked;
   $("#srcWake").hidden = !($("#s_wol").checked && t !== "local");
 }
 function srcMsg(text, ok) { const m = $("#srcMsg"); m.hidden = !text; m.textContent = text || ""; m.className = "msg " + (ok ? "ok" : "err"); }
-function openSource(id) {
+let srcCopy = null;
+function openSource(id, from) {
   editSrc = id ? S.sources.find((s) => s.id === id) : null;
-  const s = editSrc || { type: "smb", wol: {}, poweroff: {} };
+  srcCopy = from ? S.sources.find((x) => x.id === from) : null;
+  // "Add share on this host": start from the sibling's connection settings, credentials are copied by the server
+  const s = editSrc || (srcCopy ? { ...srcCopy, name: "", share: "", path: "", options: srcCopy.options, group: groupOf(srcCopy) } : { type: "smb", wol: {}, poweroff: {} });
+  $("#s_group").value = s.group || "";
+  $("#groupList").innerHTML = groupList().map((g) => `<option value="${esc(g.name)}">`).join("");
   $("#srcTitle").textContent = editSrc ? "Edit repository" : "New repository";
   $("#s_name").value = s.name || ""; $("#s_host").value = s.host || ""; $("#s_share").value = s.share || ""; $("#s_path").value = s.path || "";
-  $("#s_user").value = s.username || ""; $("#s_pass").value = ""; $("#s_pass").placeholder = s.has_password ? "Saved (leave empty to keep)" : "";
+  $("#s_port").value = s.port || 22;
+  $("#s_user").value = s.username || ""; $("#s_pass").value = ""; $("#s_pass").placeholder = s.has_password ? (srcCopy && !editSrc ? "Same as the other share (leave empty)" : "Saved (leave empty to keep)") : "";
   $("#s_domain").value = s.domain || ""; $("#s_smbv").value = s.type === "smb" ? s.version : "3.1.1"; $("#s_nfsv").value = s.type === "nfs" ? s.version : "4.2";
   $("#s_opts").value = s.options || "";
   $("#s_wol").checked = !!(s.wol && s.wol.enabled); $("#s_mac").value = (s.wol && s.wol.mac) || ""; $("#s_bc").value = (s.wol && s.wol.broadcast) || "";
   $("#s_bt").value = (s.wol && s.wol.timeout) || 300; $("#s_delay").value = s.wol && s.wol.delay != null ? s.wol.delay : 10;
   $("#s_po").checked = !!(s.poweroff && s.poweroff.enabled); $("#s_cmd").value = (s.poweroff && s.poweroff.command) || "";
-  $("#s_popass").value = ""; $("#s_popass").placeholder = s.poweroff && s.poweroff.has_password ? "Saved (leave empty to keep)" : "";
-  $("#sshKey").hidden = true; srcMsg("");
+  $("#s_popass").value = ""; $("#s_popass").placeholder = s.poweroff && s.poweroff.has_password ? (srcCopy && !editSrc ? "Same as the other share (leave empty)" : "Saved (leave empty to keep)") : "";
+  $("#sshKey").hidden = true; $("#sshKey2").hidden = true; srcMsg("");
   $("#srcDel").hidden = !editSrc;
   showSrcType(s.type);
   $("#srcDlg").showModal();
 }
 function srcBody() {
   const b = { type: srcType, name: $("#s_name").value, host: $("#s_host").value, share: $("#s_share").value, path: $("#s_path").value,
-    username: $("#s_user").value, password: $("#s_pass").value, domain: $("#s_domain").value,
+    username: $("#s_user").value, password: $("#s_pass").value, domain: $("#s_domain").value, port: $("#s_port").value,
     version: srcType === "nfs" ? $("#s_nfsv").value : $("#s_smbv").value, options: $("#s_opts").value,
     wol: { enabled: $("#s_wol").checked, mac: $("#s_mac").value, broadcast: $("#s_bc").value, timeout: $("#s_bt").value, delay: $("#s_delay").value },
     poweroff: { enabled: $("#s_po").checked, command: $("#s_cmd").value, password: $("#s_popass").value } };
-  if (editSrc) b.id = editSrc.id;
+  b.group = $("#s_group").value;
+  if (editSrc) b.id = editSrc.id; else if (srcCopy) b.copy_from = srcCopy.id;
   return b;
 }
 async function saveSource() {
@@ -358,14 +392,16 @@ function previewSched() {
 function openProfile(id) {
   if (!S.sources.length) { toast("Add a repository first."); return; }
   editProf = id ? S.profiles.find((p) => p.id === id) : null;
-  const p = editProf || { mode: "backup", engine: "rsync", src: { path: "/" }, dst: { path: "/" }, interval: "15", custom_minutes: 45, schedule: null, enabled: true, retention: { daily: 7, weekly: 4, monthly: 6 }, conflict: "newer", older_than_days: 90, verify: true, excludes: [] };
+  const p = editProf || { mode: "backup", engine: "rsync", src: { path: "/" }, dst: { path: "/" }, interval: "custom", custom_minutes: 15, schedule: null, enabled: true, retention: { daily: 7, weekly: 4, monthly: 6 }, conflict: "newer", older_than_days: 90, verify: true, excludes: [] };
   $("#profTitle").textContent = editProf ? "Edit profile" : "New profile";
   const opts = S.sources.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
   $("#p_src").innerHTML = opts; $("#p_dst").innerHTML = opts;
   if (p.src.source) $("#p_src").value = p.src.source;
   $("#p_dst").value = p.dst.source || (S.sources[1] || S.sources[0]).id;
   $("#p_name").value = p.name || ""; $("#p_srcpath").value = p.src.path; $("#p_dstpath").value = p.dst.path;
-  $("#p_interval").value = p.interval; $("#p_custom").value = p.custom_minutes;
+  // the old fixed choices (5, 15, 30, 60, 120 minutes) are now just "Every x minutes"
+  const fixed = /^\d+$/.test(p.interval);
+  $("#p_interval").value = fixed ? "custom" : p.interval; $("#p_custom").value = fixed ? p.interval : p.custom_minutes;
   const sc = p.schedule || { kind: "weekly", time: "03:00", weekdays: [5], every: 2, dom: 1, cron: "0 3 * * 6" };
   $("#sc_kind").value = sc.kind; $("#sc_time").value = sc.time || "03:00"; $("#sc_every").value = sc.every || 2; $("#sc_dom").value = sc.dom || 1; $("#sc_cron").value = sc.cron || "0 3 * * 6";
   $$("#sc_wd .chip").forEach((b) => b.setAttribute("aria-pressed", String((sc.weekdays || [5]).includes(+b.dataset.wd))));
@@ -481,7 +517,7 @@ function infoHtml(k) {
     profiles: "A profile says what to copy from one repository to another, with which method, and when it runs.",
     history: "Every run is recorded here, scheduled or manual. Click the file icon to read the full output of a run.",
     poweroff: "Waking and powering off are separate. If the host is already running, the job simply uses it. When this switch is on, the host is shut down after the job in every case, also when it was already running, unless another running job still needs it. A host that is already off is skipped.",
-    when: `Intervals repeat a fixed time after the previous run. A schedule starts at fixed days and times in the server time zone (${S.timezone || "UTC"}). If the container was off at that time, the run starts once when it is back.`,
+    when: `Every x minutes repeats a fixed time after the previous run. A schedule starts at fixed days and times in the server time zone (${S.timezone || "UTC"}). If the container was off at that time, the run starts once when it is back.`,
   }[k] || "";
   return `<p>${esc(t)}</p>`;
 }
@@ -540,9 +576,9 @@ document.addEventListener("click", async (e) => {
   const id = t.dataset.id;
   try {
     switch (t.dataset.act) {
-      case "toggle-repo": collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); saveCollapsed(); render(); break;
       case "add-source": openSource(); break;
       case "edit-source": openSource(id); break;
+      case "add-to-group": openSource(null, id); break;
       case "test-source": toast("Testing " + srcName(id) + "…"); { const r = await api("POST", `/api/sources/${id}/test`); toast(srcName(id) + ": " + r.message); } refresh(); break;
       case "add-profile": openProfile(); break;
       case "edit-profile": openProfile(id); break;
@@ -565,10 +601,9 @@ document.addEventListener("change", async (e) => {
     try { await api("POST", `/api/profiles/${t.dataset.id}/enabled`, { enabled: t.checked }); refresh(); } catch (err) { toast(err.message); t.checked = !t.checked; }
   }
 });
-$("#repoAll").addEventListener("click", () => {
-  if (S.sources.some((s) => !collapsed.has(s.id))) S.sources.forEach((s) => collapsed.add(s.id)); else collapsed.clear();
-  saveCollapsed(); render();
-});
+$("#repoQ").addEventListener("input", (e) => { repoFilter.q = e.target.value; render(); });
+$("#repoStatus").addEventListener("change", (e) => { repoFilter.status = e.target.value; render(); });
+$("#repoType").addEventListener("change", (e) => { repoFilter.type = e.target.value; render(); });
 $("#logProfile").addEventListener("change", (e) => { logProfile = e.target.value; renderLogs(); });
 $("#s_wol").addEventListener("change", () => showSrcType(srcType));
 $("#s_po").addEventListener("change", () => showSrcType(srcType));
@@ -583,6 +618,9 @@ $("#profSave").addEventListener("click", saveProfile);
 $("#profDel").addEventListener("click", async () => {
   if (!confirm(`Delete profile "${editProf.name}"? Copied files are not touched.`)) return;
   try { await api("DELETE", "/api/profiles/" + editProf.id); $("#profDlg").close(); refresh(); } catch (e) { const m = $("#profMsg"); m.hidden = false; m.textContent = e.message; }
+});
+$("#sshKeyBtn2").addEventListener("click", async () => {
+  try { const k = await api("GET", "/api/ssh-key"); const pre = $("#sshKey2"); pre.hidden = false; pre.textContent = k.public_key; } catch (e) { srcMsg(e.message, false); }
 });
 $("#sshKeyBtn").addEventListener("click", async () => {
   try { const k = await api("GET", "/api/ssh-key"); const pre = $("#sshKey"); pre.hidden = false; pre.textContent = k.public_key + "\n\nPrivate key path in the container: " + k.private_key_path; } catch (e) { srcMsg(e.message, false); }
