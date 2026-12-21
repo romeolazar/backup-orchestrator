@@ -10,7 +10,7 @@ import time
 import uuid
 from collections import deque
 
-from . import archive, power, retention, schedule
+from . import __version__, archive, power, retention, schedule
 from .mounts import MountError
 from .validate import DESTRUCTIVE, SEMANTIC, interval_minutes
 
@@ -183,7 +183,7 @@ class Runner:
             "route": self.route(tr.profile), "summary": summary, "status": status, "started": tr.started,
             "ended": time.time(), "files": tr.files, "bytes": tr.bytes, "deleted": tr.deleted, "dry": tr.dry,
             "manual": tr.manual, "woke": list(woke), "poweroff": list(off), "output_tail": "\n".join(output.splitlines()[-20:]),
-            "stats": self._stats(tr), "dst_name": (self.store.get("sources", tr.profile["dst"]["source"]) or {}).get("name", "")})
+            "stats": self._stats(tr), "output": output, "version": f"v{__version__}", "dst_name": (self.store.get("sources", tr.profile["dst"]["source"]) or {}).get("name", "")})
 
     @staticmethod
     def _stats(tr):

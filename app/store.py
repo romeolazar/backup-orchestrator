@@ -147,6 +147,14 @@ class RunDB:
             r = self.db.execute(f"SELECT {self.COLS} FROM runs WHERE id=?", (run_id,)).fetchone()
         return self._row(r, True) if r else None
 
+    def count(self, profile_id=None):
+        q, args = "SELECT COUNT(*) FROM runs", []
+        if profile_id:
+            q += " WHERE profile_id=?"
+            args.append(profile_id)
+        with self.lock:
+            return self.db.execute(q, args).fetchone()[0]
+
     def recent(self, profile_id=None, limit=50):
         q = f"SELECT {self.COLS} FROM runs"
         args = []

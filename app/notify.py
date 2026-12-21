@@ -16,7 +16,7 @@ DEFAULTS = {
     "appearance": {"accent": "green", "neutral_title": False},
     "telegram": {"enabled": False, "token_enc": "", "chat_id": ""},
     "email": {"enabled": False, "host": "", "port": 587, "security": "starttls", "user": "",
-              "password_enc": "", "sender": "", "to": ""},
+              "password_enc": "", "sender": "", "to": "", "attach_log": "problems"},
     "events": {"start": False, "ok": True, "warn": True, "error": True, "stopped": False, "woke": False, "poweroff": False},
     "dry_runs": False,
 }
@@ -73,7 +73,7 @@ class Notifier:
         return {
             "appearance": c["appearance"], "events": c["events"], "dry_runs": c["dry_runs"],
             "telegram": {"enabled": t["enabled"], "chat_id": t["chat_id"], "has_token": bool(t["token_enc"])},
-            "email": {**{k: e[k] for k in ("enabled", "host", "port", "security", "user", "sender", "to")},
+            "email": {**{k: e[k] for k in ("enabled", "host", "port", "security", "user", "sender", "to", "attach_log")},
                       "has_password": bool(e["password_enc"])},
         }
 
@@ -105,6 +105,10 @@ class Notifier:
             if em["security"] not in ("none", "starttls", "ssl"):
                 raise ValueError("Invalid SMTP security")
             e["security"] = em["security"]
+        if "attach_log" in em:
+            if em["attach_log"] not in ("never", "problems", "always"):
+                raise ValueError("Invalid log attachment choice")
+            e["attach_log"] = em["attach_log"]
         if em.get("password"):
             e["password_enc"] = sec.enc(em["password"])
         if "events" in body:
@@ -130,8 +134,9 @@ class Notifier:
                 self.log.warn(f"Telegram notification failed: {e}", ctx.get("name"))
         if c["email"]["enabled"]:
             try:
-                subj, htm, txt = email_parts(kind, ctx)
-                self.send_email(c["email"], subj, htm, txt)
+                att = log_attachment(kind, ctx, c["email"].get("attach_log", "problems"))
+                subj, htm, txt = email_parts(kind, {**ctx, "attached": att[0] if att else ""})
+                self.send_email(c["email"], subj, htm, txt, att)
             except Exception as e:  # noqa: BLE001
                 self.log.warn(f"E-mail notification failed: {e}", ctx.get("name"))
 
@@ -162,7 +167,7 @@ class Notifier:
                 seen[ch["id"]] = ch.get("title") or ch.get("username") or ch.get("first_name") or str(ch["id"])
         return [{"id": str(k), "name": v} for k, v in seen.items()]
 
-    def send_email(self, e, subject, htm, txt):
+    def send_email(self, e, subject, htm, txt, attachment=None):
         if not e.get("host") or not e.get("to"):
             raise RuntimeError("SMTP host and recipient are required")
         msg = EmailMessage()
@@ -171,6 +176,8 @@ class Notifier:
         msg["To"] = e["to"]
         msg.set_content(txt)
         msg.add_alternative(htm, subtype="html")
+        if attachment:
+            msg.add_attachment(attachment[1].encode("utf-8", "replace"), maintype="text", subtype="plain", filename=attachment[0])
         port, sec = int(e.get("port") or 587), e.get("security", "starttls")
         ctx = ssl.create_default_context()
         if sec == "ssl":
@@ -192,7 +199,7 @@ class Notifier:
         sample = {"name": "Test profile", "mode_label": "Incremental", "route": "NAS-A:/data → NAS-B:/backup",
                   "summary": "This is a test message from Backup Orchestrator.", "files": 12, "bytes": 3 * 1024 ** 3,
                   "deleted": 0, "started": time.time() - 134, "ended": time.time(), "dry": False, "manual": True,
-                  "woke": [], "poweroff": [], "output_tail": "", "dst_name": "NAS-B",
+                  "woke": [], "poweroff": [], "output_tail": "", "output": "Sample log line 1\nSample log line 2\n", "dst_name": "NAS-B",
                   "stats": {"total_size": 1.2 * 1024 ** 4, "total_files": 6579, "transferred": 472, "deleted": 3,
                             "failed": 0, "speed": 73283153.0, "free": 2.3 * 1024 ** 4, "disk_total": 8 * 1024 ** 4}}
         if channel == "telegram":
@@ -213,7 +220,8 @@ class Notifier:
                 e["port"] = em["port"]
             if em.get("password"):
                 e["password_enc"] = self.store.secrets.enc(em["password"])
-            self.send_email(e, *email_parts("ok", sample))
+            att = log_attachment("ok", sample, e.get("attach_log", "problems"))
+            self.send_email(e, *email_parts("ok", {**sample, "attached": att[0] if att else ""}), att)
         else:
             raise ValueError("Unknown channel")
 
@@ -268,36 +276,128 @@ def telegram_text(kind, ctx):
     return "\n".join(lines)
 
 
+def log_attachment(kind, ctx, mode):
+    """(filename, text) with the run output, or None. mode: never | problems | always."""
+    out = (ctx.get("output") or "").strip()
+    if not out or kind not in ("ok", "warn", "error", "stopped") or mode == "never":
+        return None
+    if mode == "problems" and kind == "ok":
+        return None
+    slug = "-".join("".join(ch if ch.isalnum() else " " for ch in ctx["name"]).lower().split()) or "run"
+    stamp = time.strftime("%Y%m%d-%H%M", time.localtime(ctx["started"]))
+    head = (f"{ctx['name']} - {LOOK[kind][0]}\n{ctx.get('mode_label', '')}{' (dry run)' if ctx.get('dry') else ''} - {ctx.get('route', '')}\n"
+            f"Started {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ctx['started']))}\n{'-' * 60}\n")
+    return f"{slug}-{stamp}.log", head + out[-400000:] + "\n"
+
+
+PILL = {"start": ("Started", "#0D4A8F", "#E3EEFB"), "ok": ("Finished successfully", "#14663B", "#DFF3E7"),
+        "warn": ("Finished with warnings", "#8A5200", "#FCEFD2"), "error": ("Failed", "#B42318", "#FBE4E1"),
+        "stopped": ("Stopped", "#4A5361", "#E8EBF0"), "woke": ("Host woken", "#0D4A8F", "#E3EEFB"),
+        "poweroff": ("Host powered off", "#4A5361", "#E8EBF0")}
+MONO = "'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
+SANS = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+
+
+def _tile(label, value, sub=""):
+    sub_html = f'<div style="font:12px {SANS};color:#6B7585;margin-top:2px">{_x(sub)}</div>' if sub else ""
+    return (f'<td width="33%" valign="top" style="padding:6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            f'style="background:#F6F8FB;border:1px solid #E3E8EF;border-radius:10px"><tr><td style="padding:12px 14px">'
+            f'<div style="font:600 11px {SANS};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">{_x(label)}</div>'
+            f'<div style="font:700 20px {SANS};color:#10151C;margin-top:4px">{_x(value)}</div>{sub_html}'
+            f'</td></tr></table></td>')
+
+
 def email_parts(kind, ctx):
     head, colour, _ = LOOK[kind]
+    pill, pill_fg, pill_bg = PILL[kind]
     name = ctx["name"]
     subject = f"[Backup Orchestrator] {name} {head}"
+    finished = kind in ("ok", "warn", "error", "stopped")
     dur = human_duration(ctx["ended"] - ctx["started"]) if ctx.get("ended") else ""
-    rows = [("Profile", name), ("Type", ctx.get("mode_label", "") + (" (dry run)" if ctx.get("dry") else "")),
-            ("Route", ctx.get("route", "")), ("Result", ctx.get("summary", "")),
-            ("Started", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ctx["started"]))), ("Duration", dur),
-            ("Trigger", "Manual" if ctx.get("manual") else "Schedule")]
-    rows[5:5] = [(k, v) for k, v, _ in stat_rows(ctx) if k != "Duration"]
+    dry = bool(ctx.get("dry"))
+    st = ctx.get("stats") or {}
+
+    # headline numbers
+    tiles = []
+    if finished:
+        if st.get("transferred") is not None:
+            tiles.append(("Would transfer" if dry else "Transferred", f"{st['transferred']:,}", "files"))
+        if ctx.get("bytes"):
+            tiles.append(("Would send" if dry else "Data sent", human_bytes(ctx["bytes"]), ""))
+        if st.get("deleted"):
+            tiles.append(("Would delete" if dry else "Deleted", f"{st['deleted']:,}", "files"))
+        if st.get("failed"):
+            tiles.append(("Failed", f"{st['failed']:,}", "files"))
+        if dur:
+            tiles.append(("Duration", dur, ""))
+        if st.get("speed") and not dry:
+            tiles.append(("Speed", human_bytes(st["speed"]) + "/s", ""))
+        if st.get("total_size") is not None:
+            tiles.append(("Source", human_bytes(st["total_size"]), f"{st['total_files']:,} files" if st.get("total_files") is not None else ""))
+    rows_html = ""
+    for i in range(0, len(tiles), 3):
+        chunk = tiles[i:i + 3]
+        cells = "".join(_tile(*t) for t in chunk) + '<td width="33%" style="padding:6px"></td>' * (3 - len(chunk))
+        rows_html += f"<tr>{cells}</tr>"
+    tiles_html = (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px -6px 0">{rows_html}</table>' if rows_html else "")
+
+    # destination space bar
+    space = ""
+    if finished and st.get("free") is not None and st.get("disk_total"):
+        used = max(0, min(100, round(100 * (st["disk_total"] - st["free"]) / st["disk_total"])))
+        bar = "#B42318" if used >= 90 else "#9A5B00" if used >= 80 else colour
+        space = (f'<div style="margin-top:18px;font:600 12px {SANS};color:#3B4350">{_x(ctx.get("dst_name") or "Destination")} free space: '
+                 f'<span style="color:#10151C">{_x(human_bytes(st["free"]))}</span> of {_x(human_bytes(st["disk_total"]))} ({used}% used)</div>'
+                 f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px"><tr>'
+                 f'<td width="{used}%" height="8" style="background:{bar};border-radius:4px"></td><td height="8" style="background:#E3E8EF;border-radius:4px"></td></tr></table>')
+
+    # details
+    details = [("Profile", name), ("Type", ctx.get("mode_label", "") + (" (dry run)" if dry else "")), ("Route", ctx.get("route", ""))]
+    if finished and ctx.get("summary"):
+        details.append(("Result", ctx["summary"]))
+    details += [("Started", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ctx["started"]))),
+                ("Trigger", "Manual" if ctx.get("manual") else "Schedule")]
     if ctx.get("woke"):
-        rows.append(("Hosts woken", ", ".join(ctx["woke"])))
+        details.append(("Hosts woken", ", ".join(ctx["woke"])))
     if ctx.get("poweroff"):
-        rows.append(("Hosts powered off", ", ".join(ctx["poweroff"])))
-    trs = "".join(
-        f'<tr><td style="padding:8px 12px;color:#5B6472;border-bottom:1px solid #EEF1F5;white-space:nowrap">{_x(k)}</td>'
-        f'<td style="padding:8px 12px;border-bottom:1px solid #EEF1F5;color:#14181F">{_x(v)}</td></tr>' for k, v in rows)
+        details.append(("Hosts powered off", ", ".join(ctx["poweroff"])))
+    drows = "".join(
+        f'<tr><td style="padding:9px 0;width:130px;font:13px {SANS};color:#6B7585;border-bottom:1px solid #EEF1F5" valign="top">{_x(k)}</td>'
+        f'<td style="padding:9px 0;font:13px {SANS};color:#10151C;border-bottom:1px solid #EEF1F5;word-break:break-word">{_x(v)}</td></tr>' for k, v in details)
+
     tail = ""
     if ctx.get("output_tail") and kind in ("warn", "error"):
-        tail = ('<p style="margin:20px 0 6px;font-weight:600">Last output</p><pre style="background:#14181F;color:#E6EAF0;'
-                'padding:12px;border-radius:8px;font-size:12px;white-space:pre-wrap">' + _x("\n".join(ctx["output_tail"].splitlines()[-15:])) + "</pre>")
-    htm = f"""<!doctype html><html><body style="margin:0;background:#F4F6F9;font-family:Arial,Helvetica,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fff;border-radius:10px;overflow:hidden;border:1px solid #DDE2E9">
-<tr><td style="background:{colour};color:#fff;padding:18px 24px"><div style="font-size:13px;opacity:.85">Backup Orchestrator</div>
-<div style="font-size:20px;font-weight:700;margin-top:4px">{_x(name)} {_x(head)}</div></td></tr>
-<tr><td style="padding:20px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px">{trs}</table>{tail}</td></tr>
-<tr><td style="padding:14px 24px;background:#F4F6F9;color:#5B6472;font-size:12px">Sent by Backup Orchestrator</td></tr>
+        lines = "\n".join(ctx["output_tail"].splitlines()[-15:])
+        tail = (f'<div style="margin-top:22px;font:600 12px {SANS};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">Last lines of the log</div>'
+                f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {MONO};white-space:pre-wrap;word-break:break-word">{_x(lines)}</pre>')
+    note = ""
+    if ctx.get("attached"):
+        note = f'<div style="margin-top:14px;font:12px {SANS};color:#6B7585">The full log is attached: {_x(ctx["attached"])}</div>'
+
+    htm = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#EEF1F5;font-family:{SANS}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid #DDE2E9">
+<tr><td height="6" style="background:{colour};font-size:0;line-height:0">&nbsp;</td></tr>
+<tr><td style="padding:24px 28px 8px">
+<div style="font:600 12px {SANS};letter-spacing:.08em;text-transform:uppercase;color:#6B7585">Backup Orchestrator</div>
+<div style="font:700 24px {SANS};color:#10151C;margin-top:8px">{_x(name)}</div>
+<div style="margin-top:12px"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background:{pill_bg};color:{pill_fg};font:700 12px {SANS}">{_x(pill)}{' · dry run' if dry else ''}</span></div>
+</td></tr>
+<tr><td style="padding:12px 28px 4px">{tiles_html}{space}</td></tr>
+<tr><td style="padding:16px 28px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{drows}</table>{tail}{note}</td></tr>
+<tr><td style="padding:16px 28px;background:#F6F8FB;border-top:1px solid #E3E8EF;font:12px {SANS};color:#6B7585">Sent by Backup Orchestrator {_x(ctx.get("version", ""))}</td></tr>
 </table></td></tr></table></body></html>"""
-    txt = f"{name} {head}\n\n" + "\n".join(f"{k}: {v}" for k, v in rows)
+
+    lines_txt = [f"{name} - {pill}{' (dry run)' if dry else ''}", ""]
+    lines_txt += [f"{k}: {v}" for k, v in details]
+    for label, value, sub in tiles:
+        lines_txt.append(f"{label}: {value}{' ' + sub if sub else ''}")
+    if finished and st.get("free") is not None and st.get("disk_total"):
+        lines_txt.append(f"{ctx.get('dst_name') or 'Destination'} free space: {human_bytes(st['free'])} of {human_bytes(st['disk_total'])}")
+    txt = "\n".join(lines_txt)
     if ctx.get("output_tail") and kind in ("warn", "error"):
-        txt += "\n\nLast output:\n" + "\n".join(ctx["output_tail"].splitlines()[-15:])
+        txt += "\n\nLast lines of the log:\n" + "\n".join(ctx["output_tail"].splitlines()[-15:])
+    if ctx.get("attached"):
+        txt += f"\n\nThe full log is attached: {ctx['attached']}"
     return subject, htm, txt

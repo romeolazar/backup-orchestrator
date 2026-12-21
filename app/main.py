@@ -369,7 +369,12 @@ def logs(level: str | None = None, profile: str | None = None, limit: int = 300)
 
 @app.get("/api/runs")
 def runs(profile: str | None = None, limit: int = 50):
-    return db.recent(profile, min(limit, 200))
+    return db.recent(profile, min(limit, 1000))
+
+
+@app.get("/api/runs/count")
+def runs_count(profile: str | None = None):
+    return {"total": db.count(profile)}
 
 
 @app.get("/api/runs/{rid}")

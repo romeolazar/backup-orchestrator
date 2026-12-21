@@ -29,12 +29,10 @@
   <div class="card flush">
     <div class="tools">
       <span class="ctl"><input type="text" id="repoQ" placeholder="Search…" aria-label="Search repositories" autocomplete="off"><span class="ico" id="icoSearch"></span></span>
-      <span class="ctl"><select id="repoStatus" aria-label="Filter by status"><option value="">All status</option><option value="ok">Online</option><option value="standby">Standby</option><option value="err">Problem</option></select><span class="ico ico-chev"></span></span>
-      <span class="ctl"><select id="repoType" aria-label="Filter by type"><option value="">All types</option><option value="smb">SMB</option><option value="nfs">NFS</option><option value="sftp">SFTP</option><option value="local">LOCAL</option></select><span class="ico ico-chev"></span></span>
       <span class="grow"></span><span class="small mute" id="repoCount"></span>
       <button class="btn pri" type="button" data-act="add-source">+ Add repository</button>
     </div>
-    <div class="scroll"><table class="rtab"><thead><tr><th>Name</th><th>Type</th><th>Address</th><th>Power</th><th>Used</th><th>Status</th><th></th></tr></thead><tbody id="sources"></tbody></table></div>
+    <div class="scroll"><table class="rtab"><thead id="repoHead"></thead><tbody id="sources"></tbody></table></div>
   </div>
 </section>
 
@@ -54,10 +52,11 @@
 <section>
   <div class="sec">
     <div><h2>History</h2><button class="info" type="button" data-info="history" aria-label="About history">i</button></div>
-    <select id="histProfile" aria-label="Filter history by profile" style="width:auto;min-height:36px"></select>
+    <span class="row" style="gap:8px"><select id="histSize" aria-label="Runs per page" style="width:auto;min-height:36px"><option value="10">10 per page</option><option value="25">25 per page</option><option value="50">50 per page</option><option value="100">100 per page</option></select>
+    <select id="histProfile" aria-label="Filter history by profile" style="width:auto;min-height:36px"></select></span>
   </div>
   <div class="card flush"><div class="scroll" id="history"></div></div>
-  <div class="row" style="justify-content:center;margin-top:12px"><button class="btn sm" id="histMore" type="button" hidden>Show more</button></div>
+  <div class="row" style="justify-content:center;margin-top:12px"><span class="small mute" id="histInfo"></span><button class="btn sm" id="histMore" type="button" hidden>Show more</button></div>
 </section>
 
 <section>
@@ -259,6 +258,7 @@
         <div><label class="l" for="em_pass">Password</label><input type="password" id="em_pass" autocomplete="new-password"></div>
         <div><label class="l" for="em_from">From address</label><input type="text" id="em_from" placeholder="backup@example.com"></div>
         <div class="wide"><label class="l" for="em_to">Send to (comma separated)</label><input type="text" id="em_to" placeholder="you@example.com"></div>
+        <div class="wide"><label class="l" for="em_attach">Attach the full log</label><select id="em_attach"><option value="problems">Only for warnings and errors</option><option value="always">Always</option><option value="never">Never</option></select></div>
       </div>
       <div class="row"><button class="btn sm" type="button" id="emTest">Send test e-mail</button></div>
       <div id="emMsg" class="msg" hidden></div>
@@ -287,7 +287,7 @@
   <div class="row" style="justify-content:flex-end"><button class="btn pri" type="button" data-close>Close</button></div>
 </div></dialog>
 
-<footer class="foot"><span>Backup Orchestrator <b id="ver">…</b></span><span>·</span><a href="https://github.com/romeolazar/backup-orchestrator" target="_blank" rel="noopener">GitHub</a></footer>
+<footer class="foot"><span>Backup Orchestrator <b id="ver">…</b></span><span>·</span><a href="https://github.com/romeolazar/backup-orchestrator" target="_blank" rel="noopener">GitHub</a><span>·</span><a href="https://hub.docker.com/r/romeolazar/backup-orchestrator" target="_blank" rel="noopener">Docker Hub</a></footer>
 <div id="toast" role="status"></div>
 <script src="app.js"></script>
 </body>

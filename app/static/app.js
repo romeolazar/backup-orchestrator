@@ -100,6 +100,19 @@ const IC = {
   smb: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>',
   sftp: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
   nfs: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  video: '<rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-3v10l-6-3z"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  photo: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+  doc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8M8 9h2"/>',
+  zip: '<path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/>',
+  db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  config: '<path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>',
+  mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
+  game: '<rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/>',
+  folder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>',
   local: '<path d="M22 12H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/><path d="M6 16h.01M10 16h.01"/>',
 };
 const svg = (n, sz = 20) => `<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
@@ -162,16 +175,58 @@ function groupList() {
   return [...m.values()];
 }
 $("#icoSearch").innerHTML = svg("search", 16);
-$$(".ico-chev").forEach((e) => { e.innerHTML = svg("chev", 16); });
-let repoFilter = { q: "", status: "", type: "" };
+let repoFilter = { q: "", status: "", type: "", power: "" };
 function statusGroup(s) {
   const cls = (STATUS[s.status] || [0, "idle"])[1];
   return cls === "ok" ? "ok" : s.status === "standby" ? "standby" : cls === "err" ? "err" : "";
 }
+let repoSort = { key: "", dir: 1 };
+const REPO_COLS = [["name", "Name"], ["type", "Type"], ["addr", "Address"], ["power", "Power"], ["used", "Used"], ["status", "Status"]];
+const REPO_FILTERS = {
+  type: [["", "All"], ["smb", "SMB"], ["nfs", "NFS"], ["sftp", "SFTP"], ["local", "LOCAL"]],
+  status: [["", "All"], ["ok", "Online"], ["standby", "Standby"], ["err", "Problem"]],
+  power: [["", "All"], ["Always on", "Always on"], ["Docker host", "Docker host"], ["WoL", "WoL"], ["WoL · power-off after job", "WoL · power-off"]],
+};
+const powerOf = (s) => (s.type === "local" ? "Docker host" : s.wol && s.wol.enabled ? (s.poweroff.enabled ? "WoL · power-off after job" : "WoL") : "Always on");
+const repoKey = {
+  name: (s) => s.name.toLowerCase(), type: (s) => s.type + " " + (s.version || ""), addr: (s) => addr(s).toLowerCase(),
+  power: (s) => powerOf(s), used: (s) => (s.usage ? s.usage.used / s.usage.total : -1), status: (s) => (STATUS[s.status] || [s.status])[0],
+};
+const FUNNEL = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>';
+function renderRepoHead() {
+  const cells = REPO_COLS.map(([k, label]) => {
+    const sorted = repoSort.key === k;
+    const arrow = `<span class="sarr${sorted ? " on" : ""}">${sorted ? (repoSort.dir > 0 ? "▲" : "▼") : "⇅"}</span>`;
+    const filt = REPO_FILTERS[k] ? `<button type="button" class="hf${repoFilter[k] ? " on" : ""}" data-hf="${k}" aria-label="Filter by ${label.toLowerCase()}" title="Filter">${FUNNEL}</button>` : "";
+    return `<th aria-sort="${sorted ? (repoSort.dir > 0 ? "ascending" : "descending") : "none"}"><span class="hcell"><button type="button" class="hs${sorted ? " on" : ""}" data-sort="${k}">${label}${arrow}</button>${filt}</span></th>`;
+  }).join("") + "<th></th>";
+  const html = `<tr>${cells}</tr>`;
+  if (lastHtml.repohead !== html) { lastHtml.repohead = html; $("#repoHead").innerHTML = html; }
+}
+function closeHf() { const m = $("#hfMenu"); if (m) m.remove(); }
+function openHf(btn) {
+  const k = btn.dataset.hf, had = $("#hfMenu") && $("#hfMenu").dataset.k === k;
+  closeHf(); if (had) return;
+  const m = document.createElement("div"); m.id = "hfMenu"; m.dataset.k = k; m.className = "hfmenu"; m.setAttribute("role", "menu");
+  m.innerHTML = REPO_FILTERS[k].map(([v, l]) => `<button type="button" role="menuitemradio" aria-checked="${repoFilter[k] === v}" class="${repoFilter[k] === v ? "on" : ""}" data-v="${v}">${l}</button>`).join("");
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect();
+  m.style.top = window.scrollY + r.bottom + 6 + "px"; m.style.left = Math.max(8, window.scrollX + r.left - 8) + "px";
+  m.addEventListener("click", (e) => { const b = e.target.closest("button[data-v]"); if (!b) return; repoFilter[k] = b.dataset.v; closeHf(); render(); });
+}
+document.addEventListener("click", (e) => {
+  const s = e.target.closest("[data-sort]"), f = e.target.closest("[data-hf]");
+  if (s) { const k = s.dataset.sort; repoSort = repoSort.key === k ? (repoSort.dir > 0 ? { key: k, dir: -1 } : { key: "", dir: 1 }) : { key: k, dir: 1 }; closeHf(); render(); return; }
+  if (f) { openHf(f); return; }
+  if (!e.target.closest("#hfMenu")) closeHf();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeHf(); });
 function renderSources() {
-  const all = S.sources.slice().sort((x, y) => groupOf(x).toLowerCase().localeCompare(groupOf(y).toLowerCase()));
+  renderRepoHead();
+  let all = S.sources.slice().sort((x, y) => groupOf(x).toLowerCase().localeCompare(groupOf(y).toLowerCase()));
+  if (repoSort.key) { const f = repoKey[repoSort.key]; all = S.sources.slice().sort((x, y) => { const a = f(x), b = f(y); return (a < b ? -1 : a > b ? 1 : 0) * repoSort.dir; }); }
   const q = repoFilter.q.trim().toLowerCase();
-  const list = all.filter((s) => (!repoFilter.type || s.type === repoFilter.type) && (!repoFilter.status || statusGroup(s) === repoFilter.status)
+  const list = all.filter((s) => (!repoFilter.type || s.type === repoFilter.type) && (!repoFilter.status || statusGroup(s) === repoFilter.status) && (!repoFilter.power || powerOf(s) === repoFilter.power)
     && (!q || [s.name, s.group, addr(s), s.type].join(" ").toLowerCase().includes(q)));
   const n = list.length === all.length ? `${all.length} repositor${all.length === 1 ? "y" : "ies"}` : `${list.length} of ${all.length}`;
   if ($("#repoCount").textContent !== n) $("#repoCount").textContent = n;
@@ -180,8 +235,7 @@ function renderSources() {
   return list.map((s) => {
     const [label, cls] = STATUS[s.status] || [s.status, "idle"];
     const type = s.type === "local" ? "LOCAL" : s.type === "sftp" ? "SFTP" : `${s.type.toUpperCase()} ${s.version}`;
-    let power = s.type === "local" ? "Docker host" : "Always on";
-    if (s.wol && s.wol.enabled) power = s.poweroff.enabled ? "WoL · power-off after job" : "WoL";
+    const power = powerOf(s);
     const u = s.usage;
     const used = u ? `<div class="useb"><div class="track" style="height:6px"><div class="fill" style="width:${Math.min(100, Math.round(u.used / u.total * 100))}%"></div></div>
       <span class="small mute">${bytes(u.used)} / ${bytes(u.total)}</span></div>` : `<span class="small mute">after first mount</span>`;
@@ -235,6 +289,27 @@ function lastRunBadge(p) {
     : r.status === "stopped" ? `<span class="badge b-idle">${t}</span>` : `<span class="lr">${t}</span>`;
   return `<button class="link" data-act="run-output" data-id="${r.id}" title="${label}. Show output" aria-label="${label}. Show output">${inner}</button>`;
 }
+
+// Pick a small icon for a profile from keywords in its name (first match wins).
+const PROFILE_ICONS = [
+  ["video", /video|movie|\bfilms?\b|\btv\b|series|\bshows?\b|media|cinema|clip|stream|plex|jellyfin|camera|cctv/],
+  ["music", /music|audio|song|mp3|podcast|sound|playlist|radio|album/],
+  ["photo", /photo|picture|image|pics?\b|gallery|camera roll|screenshot/],
+  ["db", /database|\bdb\b|sql|postgres|mysql|mariadb|mongo|dump/],
+  ["code", /\bcode\b|\brepo|\bgit|project|\bdev\b|\bsource|script|website|\bweb\b/],
+  ["config", /config|setting|system|docker|vm\b|proxmox|server|appdata/],
+  ["phone", /phone|iphone|android|mobile|tablet|ipad/],
+  ["mail", /e?mail|outlook/],
+  ["game", /game|steam|rom\b|emulator/],
+  ["download", /download|torrent/],
+  ["doc", /doc|document|office|pdf|paper|invoice|finance|accounting|\bwork\b|\bscans?\b/],
+  ["zip", /backup|archive|offline|snapshot|\bzip\b|tar\b|vault|cold/],
+];
+function profileIcon(name) {
+  const n = String(name || "").toLowerCase();
+  const hit = PROFILE_ICONS.find(([, re]) => re.test(n));
+  return hit ? hit[0] : "folder";
+}
 function renderProfiles() {
   if (!S.profiles.length) return `<div class="empty">No profiles yet. A profile says what to copy from one source to another, and when.</div>`;
   const rows = S.profiles.map((p) => {
@@ -242,7 +317,7 @@ function renderProfiles() {
     const next = p.enabled && p.next_run && !p.active ? `<div class="small mute">next ${inTime(p.next_run)}</div>` : "";
     const warn = p.needs_dry_run ? `<div class="small" style="color:var(--warn-fg)">Run a dry run first</div>` : "";
     return `<tr>
-      <td style="font-weight:600">${esc(p.name)}${warn}</td>
+      <td><div class="nm"><span class="pico" aria-hidden="true">${svg(profileIcon(p.name), 16)}</span><span style="font-weight:600">${esc(p.name)}${warn}</span></div></td>
       <td><span class="badge b-run mtype">${svg(MODES[p.mode].icon, 14)}${esc(MODES[p.mode].label)}</span></td>
       <td class="mono small" style="line-height:1.6">${esc(p.route).replace(" → ", "<br>→ ").replace(" ⇄ ", "<br>⇄ ")}</td>
       <td>${esc(p.mode === "mirror" ? "rclone bisync" : p.engine === "tar" ? "tar.gz" : p.engine)}</td>
@@ -541,12 +616,12 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideInfo(); });
 
 // ---------- history ----------
-let histLimit = 50, histProfile = "";
+let histSize = Number(localStorage.getItem("bo.histSize")) || 25, histLimit = histSize, histProfile = "";
 const dur = (a, b) => { const s = Math.max(0, Math.round(b - a)); return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`; };
 async function renderHistory() {
   const q = new URLSearchParams({ limit: String(histLimit) });
   if (histProfile) q.set("profile", histProfile);
-  const runs = await api("GET", "/api/runs?" + q);
+  const [runs, cnt] = await Promise.all([api("GET", "/api/runs?" + q), api("GET", "/api/runs/count" + (histProfile ? "?profile=" + encodeURIComponent(histProfile) : ""))]);
   const rows = runs.map((r) => {
     const cls = { ok: "ok", warn: "warn", error: "err", stopped: "idle" }[r.status] || "idle";
     const word = { ok: "OK", warn: "Warning", error: "Failed", stopped: "Stopped" }[r.status] || r.status;
@@ -559,12 +634,16 @@ async function renderHistory() {
       <td>${ibtn("run-output", r.id, "file", "Show output")}</td></tr>`;
   }).join("");
   setHtml("#history", runs.length ? `<table><thead><tr><th>Started</th><th>Profile</th><th>Result</th><th>Summary</th><th>Duration</th><th>Trigger</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">No runs yet.</div>`);
-  $("#histMore").hidden = !(runs.length >= histLimit && histLimit < 200);
+  $("#histMore").hidden = runs.length >= cnt.total || runs.length < histLimit;
+  const info = runs.length ? (runs.length >= cnt.total ? `${cnt.total} run${cnt.total === 1 ? "" : "s"}` : `Showing ${runs.length} of ${cnt.total} runs`) : "";
+  if ($("#histInfo").textContent !== info) $("#histInfo").textContent = info;
   const opts = `<option value="">All profiles</option>` + S.profiles.map((p) => `<option value="${p.id}" ${p.id === histProfile ? "selected" : ""}>${esc(p.name)}</option>`).join("");
   if (lastHtml.histopts !== opts) { lastHtml.histopts = opts; $("#histProfile").innerHTML = opts; }
 }
-$("#histProfile").addEventListener("change", (e) => { histProfile = e.target.value; histLimit = 50; renderHistory(); });
-$("#histMore").addEventListener("click", () => { histLimit += 50; renderHistory(); });
+$("#histProfile").addEventListener("change", (e) => { histProfile = e.target.value; histLimit = histSize; renderHistory(); });
+$("#histSize").value = String(histSize);
+$("#histSize").addEventListener("change", (e) => { histSize = Number(e.target.value); localStorage.setItem("bo.histSize", histSize); histLimit = histSize; renderHistory(); });
+$("#histMore").addEventListener("click", () => { histLimit += histSize; renderHistory(); });
 
 // ---------- events ----------
 document.addEventListener("click", async (e) => {
@@ -602,8 +681,6 @@ document.addEventListener("change", async (e) => {
   }
 });
 $("#repoQ").addEventListener("input", (e) => { repoFilter.q = e.target.value; render(); });
-$("#repoStatus").addEventListener("change", (e) => { repoFilter.status = e.target.value; render(); });
-$("#repoType").addEventListener("change", (e) => { repoFilter.type = e.target.value; render(); });
 $("#logProfile").addEventListener("change", (e) => { logProfile = e.target.value; renderLogs(); });
 $("#s_wol").addEventListener("change", () => showSrcType(srcType));
 $("#s_po").addEventListener("change", () => showSrcType(srcType));
@@ -664,12 +741,12 @@ function openSettings() {
   $("#tg_chat").value = c.telegram.chat_id;
   const e = c.email;
   $("#em_on").checked = e.enabled; $("#em_host").value = e.host; $("#em_port").value = e.port; $("#em_sec").value = e.security;
-  $("#em_user").value = e.user; $("#em_pass").value = ""; $("#em_pass").placeholder = e.has_password ? "Saved (leave empty to keep)" : ""; $("#em_from").value = e.sender; $("#em_to").value = e.to;
+  $("#em_user").value = e.user; $("#em_pass").value = ""; $("#em_pass").placeholder = e.has_password ? "Saved (leave empty to keep)" : ""; $("#em_from").value = e.sender; $("#em_to").value = e.to; $("#em_attach").value = e.attach_log || "problems";
   ["#tgMsg", "#emMsg", "#setMsg"].forEach((m) => setMsg(m, ""));
   $("#setDlg").showModal();
 }
 const tgBody = () => ({ telegram: { token: $("#tg_token").value, chat_id: $("#tg_chat").value } });
-const emBody = () => ({ email: { host: $("#em_host").value, port: $("#em_port").value, security: $("#em_sec").value, user: $("#em_user").value, password: $("#em_pass").value, sender: $("#em_from").value, to: $("#em_to").value } });
+const emBody = () => ({ email: { host: $("#em_host").value, port: $("#em_port").value, security: $("#em_sec").value, user: $("#em_user").value, password: $("#em_pass").value, sender: $("#em_from").value, to: $("#em_to").value, attach_log: $("#em_attach").value } });
 function settingsBody() {
   const events = {}; $$("#evGrid [data-ev]").forEach((i) => { events[i.dataset.ev] = i.checked; });
   return { appearance: { accent: accentSel, neutral_title: $("#st_neutral").checked }, events, dry_runs: $("#st_dry").checked,

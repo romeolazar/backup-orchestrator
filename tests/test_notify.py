@@ -3,7 +3,7 @@ import time
 import pytest
 
 from app.logbuf import LogBuf
-from app.notify import Notifier, email_parts, telegram_text
+from app.notify import Notifier, email_parts, log_attachment, telegram_text
 from app.runner import Runner
 from app.mounts import Mounts
 from app.store import RunDB, Store
@@ -20,7 +20,7 @@ def ctx(**kw):
 
 def test_email_is_html_and_escaped():
     subj, htm, txt = email_parts("error", ctx())
-    assert "failed" in subj and "Videos &lt;x&gt;" in htm and "<b>" not in htm.split("Last output")[1].split("</pre>")[0]
+    assert "failed" in subj and "Videos &lt;x&gt;" in htm and "<b>" not in htm.split("Last lines of the log")[1].split("</pre>")[0]
     assert "Hosts woken" in htm and "5.0 GB" in htm and "1 h" in htm
     assert "Videos <x>" in txt
 
@@ -111,7 +111,7 @@ def test_stats_show_up_in_messages():
                    "Failed:</b> 2", "Data sent:</b> 5.0 GB", "Speed:</b> 66.8 MB/s", "Duration:</b>", "zyxel free space:</b> 2.0 TB (75% used)"):
         assert needle in t, needle
     _, htm, txt = email_parts("ok", ctx(stats=st, dst_name="zyxel"))
-    assert "zyxel free space" in htm and "Total files" in htm and "6,579" in txt
+    assert "zyxel free space" in htm and "6,579 files" in htm and "6,579" in txt
     assert "Total files" not in telegram_text("ok", ctx(stats={}))
 
 
@@ -137,3 +137,41 @@ def test_dry_run_messages_say_would_and_skip_speed():
     assert "Speed" not in t and "Transferred" not in t and "Data sent" not in t
     live = telegram_text("ok", ctx(stats=st))
     assert "Transferred:</b> 40" in live and "Speed:</b>" in live
+
+
+def test_email_attachment_rules_and_note():
+    c = ctx(output="line one\nline two\n")
+    assert log_attachment("ok", c, "problems") is None
+    assert log_attachment("ok", c, "never") is None
+    assert log_attachment("start", c, "always") is None
+    name, body = log_attachment("error", c, "problems")
+    assert name.startswith("videos-x-") and name.endswith(".log") and "line two" in body and "Sync" in body
+    assert log_attachment("ok", c, "always")
+    assert log_attachment("error", ctx(output=""), "always") is None
+    _, htm, txt = email_parts("error", {**c, "attached": name})
+    assert name in htm and name in txt
+
+
+def test_email_has_tiles_and_free_space_bar():
+    st = {"transferred": 472, "deleted": 5, "speed": 70e6, "total_size": 3 * 1024 ** 4, "total_files": 6579,
+          "free": 2 * 1024 ** 4, "disk_total": 8 * 1024 ** 4}
+    _, htm, _ = email_parts("ok", ctx(stats=st, dst_name="zyxel"))
+    for needle in ("Transferred", "472", "Deleted", "Speed", "66.8 MB/s", "75% used", "6,579 files"):
+        assert needle in htm, needle
+    _, dry, _ = email_parts("ok", ctx(stats=st, dry=True))
+    assert "Would transfer" in dry and "Speed" not in dry
+
+
+def test_attach_setting_is_validated_and_saved(tmp_path):
+    n = Notifier(Store(str(tmp_path)), LogBuf())
+    assert n.public()["email"]["attach_log"] == "problems"
+    assert n.update({"email": {"attach_log": "always"}})["email"]["attach_log"] == "always"
+    with pytest.raises(ValueError):
+        n.update({"email": {"attach_log": "sometimes"}})
+
+
+def test_run_count(tmp_path):
+    db = RunDB(str(tmp_path))
+    for i in range(3):
+        db.add("p1" if i < 2 else "p2", "n", time.time(), "ok", False, True, "s", "o")
+    assert db.count() == 3 and db.count("p1") == 2
