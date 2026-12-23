@@ -27,7 +27,7 @@ One small Docker container, one page.
 
 * **Repositories**: SMB shares, NFS exports (v3, 4.0 to 4.2), SFTP servers and folders on the Docker host, in one searchable table. Passwords are stored encrypted. SFTP signs in with a password or with the app's own SSH key and is mounted with sshfs, so the container needs `/dev/fuse` (already in the compose files).
 * **Real progress**: rsync jobs first scan what will actually be copied, then show an exact percentage, files done, speed and ETA. The activity label follows the job: Backing up, Syncing, Mirroring, Moving, Creating snapshot.
-* **Notifications**: Telegram messages and HTML e-mail summaries (SMTP) when a job starts, finishes, warns, fails or is stopped, and when a standby host is woken or powered off. Choose the events in **Settings**, and opt single profiles out. Tokens and passwords are stored encrypted. The message carries run statistics: total source size and files, files transferred and deleted, data sent, speed, duration and the free space left on the destination.
+* **Notifications**: Telegram messages and HTML e-mail summaries (SMTP) when a job starts, finishes, warns, fails or is stopped, when a standby host is woken or powered off, and when a repository is almost full (90% by default). Choose the events in **Settings**, and opt single profiles out. Tokens and passwords are stored encrypted. The message carries run statistics: total source size and files, files transferred and deleted, data sent, speed, duration and the free space left on the destination.
 * **Schedules**: besides fixed intervals, run on a calendar: every day, on chosen weekdays (for example every Saturday at 03:00), every N days, monthly, or with a cron expression. Times use the container time zone (`TZ`). A live preview shows the next runs.
 * **History**: every run, scheduled or manual, with its result, duration and full output.
 * **Power-off over SSH**: the shutdown command can use a key, or `sshpass -e ssh ...` with a saved password (kept encrypted, passed in the environment, never in the command line or logs).
@@ -69,7 +69,7 @@ Or without compose:
 
 ```bash
 docker run -d --name backup-orchestrator --restart unless-stopped \
-  --network host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH --security-opt apparmor:unconfined \
+  --network host --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH --security-opt apparmor:unconfined --device /dev/fuse \
   -e TZ=Europe/Bucharest -v "$PWD/data:/data" \
   romeolazar/backup-orchestrator:latest
 ```
@@ -151,7 +151,7 @@ Publish a multi-arch image (maintainers): `docker login`, then `scripts/publish.
 
 * Tested in Docker: every profile type on local folders, SMB 3.0 against Samba, NFS 4.2 against a Linux NFS server, snapshots on both, Stop, and both themes.
 * **Not tested on real hardware yet**: Wake-on-LAN to a physical NAS and shutdown over SSH.
-* No bandwidth limit, no e-mail or webhook notifications yet. Do not expose the UI to the internet.
+* No bandwidth limit, no webhook notifications yet. Do not expose the UI to the internet.
 
 ## License
 

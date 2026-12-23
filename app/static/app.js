@@ -181,6 +181,10 @@ function statusGroup(s) {
   return cls === "ok" ? "ok" : s.status === "standby" ? "standby" : cls === "err" ? "err" : "";
 }
 let repoSort = { key: "", dir: 1 };
+function fullness(u) {
+  const limit = S.settings ? S.settings.space_alert : 90, used = 100 * (u.total - (u.free ?? u.total - u.used)) / u.total;
+  return !limit || used < limit ? "" : used >= Math.max(95, limit) ? "crit" : "high";
+}
 const REPO_COLS = [["name", "Name"], ["type", "Type"], ["addr", "Address"], ["power", "Power"], ["used", "Used"], ["status", "Status"]];
 const REPO_FILTERS = {
   type: [["", "All"], ["smb", "SMB"], ["nfs", "NFS"], ["sftp", "SFTP"], ["local", "LOCAL"]],
@@ -237,7 +241,7 @@ function renderSources() {
     const type = s.type === "local" ? "LOCAL" : s.type === "sftp" ? "SFTP" : `${s.type.toUpperCase()} ${s.version}`;
     const power = powerOf(s);
     const u = s.usage;
-    const used = u ? `<div class="useb"><div class="track" style="height:6px"><div class="fill" style="width:${Math.min(100, Math.round(u.used / u.total * 100))}%"></div></div>
+    const used = u ? `<div class="useb"><div class="track" style="height:6px"><div class="fill ${fullness(u)}" style="width:${Math.min(100, Math.round(u.used / u.total * 100))}%"></div></div>
       <span class="small mute">${bytes(u.used)} / ${bytes(u.total)}</span></div>` : `<span class="small mute">after first mount</span>`;
     const dflt = s.type === "local" ? "Docker host" : s.host;
     const where = s.group && s.group.toLowerCase() !== dflt.toLowerCase() ? `<div class="small mute">${esc(s.group)}</div>` : "";
@@ -779,7 +783,7 @@ $("#settingsBtn").innerHTML = svg("gear");
 
 // ---------- settings ----------
 const EVENTS = [["start", "A job starts"], ["ok", "A job finishes successfully"], ["warn", "A job finishes with warnings"], ["error", "A job fails"],
-  ["stopped", "A job is stopped"], ["woke", "A standby host is woken"], ["poweroff", "A host is powered off"]];
+  ["stopped", "A job is stopped"], ["woke", "A standby host is woken"], ["poweroff", "A host is powered off"], ["space", "A repository is almost full"]];
 let accentSel = "green";
 function applyAppearance() {
   if (!S.settings || $("#setDlg").open) return;
@@ -797,7 +801,7 @@ function openSettings() {
   accentSel = c.appearance.accent; paintSwatches(); paintThemeSeg(); showTab("appearance");
   $("#st_neutral").checked = c.appearance.neutral_title;
   $("#evGrid").innerHTML = EVENTS.map(([k, t]) => `<label class="chk"><input type="checkbox" data-ev="${k}" ${c.events[k] ? "checked" : ""}> ${t}</label>`).join("");
-  $("#st_dry").checked = c.dry_runs;
+  $("#st_dry").checked = c.dry_runs; $("#st_space").value = c.space_alert;
   $("#tg_on").checked = c.telegram.enabled; $("#tg_token").value = ""; $("#tg_token").placeholder = c.telegram.has_token ? "Saved (leave empty to keep)" : "123456:ABC… from @BotFather";
   $("#tg_chat").value = c.telegram.chat_id;
   const e = c.email;
@@ -810,7 +814,7 @@ const tgBody = () => ({ telegram: { token: $("#tg_token").value, chat_id: $("#tg
 const emBody = () => ({ email: { host: $("#em_host").value, port: $("#em_port").value, security: $("#em_sec").value, user: $("#em_user").value, password: $("#em_pass").value, sender: $("#em_from").value, to: $("#em_to").value, attach_log: $("#em_attach").value } });
 function settingsBody() {
   const events = {}; $$("#evGrid [data-ev]").forEach((i) => { events[i.dataset.ev] = i.checked; });
-  return { appearance: { accent: accentSel, neutral_title: $("#st_neutral").checked }, events, dry_runs: $("#st_dry").checked,
+  return { appearance: { accent: accentSel, neutral_title: $("#st_neutral").checked }, events, dry_runs: $("#st_dry").checked, space_alert: $("#st_space").value,
     telegram: { enabled: $("#tg_on").checked, ...tgBody().telegram }, email: { enabled: $("#em_on").checked, ...emBody().email } };
 }
 $("#settingsBtn").addEventListener("click", openSettings);

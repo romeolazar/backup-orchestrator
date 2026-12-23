@@ -249,3 +249,35 @@ def test_delete_permission_errors_need_manual_action():
     c = ctx(stats=Runner._stats(tr))
     assert "Needs manual action" in telegram_text("warn", c)
     assert "Needs manual action" in email_parts("warn", c)[1]
+
+
+def test_vanished_files_are_named_and_smb_names_need_action():
+    from app.runner import Transfer, Runner
+    tr = Transfer({"id": "p", "name": "off", "mode": "sync", "engine": "rsync"}, False, True)
+    r = Runner.__new__(Runner)
+    Runner._parse(r, tr, 'file has vanished: "/mnt/src/abc/media/animations/D53DFX~Q"')
+    status, summary, _ = Runner._result(r, tr, "rsync", 24, "")
+    assert status == "warn" and "cannot be read over SMB" in summary and "media/animations/D53DFX~Q" in summary
+    tr.vanished = ["media/tmp/part.file"]
+    assert tr.attention() == [] and "vanished from the source" in Runner._result(r, tr, "rsync", 24, "")[1]
+
+
+def test_space_alert_fires_once_per_level(tmp_path):
+    from app.runner import Runner
+    from app.notify import Notifier
+    from app.store import Store
+
+    class Log:
+        def warn(self, *a): pass
+
+    store = Store(str(tmp_path))
+    store.data["sources"].append({"id": "s1", "name": "Tank", "type": "smb", "host": "nas", "share": "Tank"})
+    sent = []
+    r = Runner.__new__(Runner)
+    r.store, r.log, r.notifier = store, Log(), Notifier(store, Log())
+    r.notifier.notify = lambda kind, c: sent.append((kind, c))
+    src = store.get("sources", "s1")
+    for free in (50, 9, 8, 4, 3, 20, 9):
+        r._check_space(src, 100, free)
+    assert [c["summary"].split("%")[0] for _, c in sent] == ["91", "96", "91"]
+    assert "is almost full" in telegram_text("space", sent[0][1]) and "Repository" in email_parts("space", sent[0][1])[1]

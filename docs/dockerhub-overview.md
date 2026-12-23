@@ -23,21 +23,17 @@ services:
 
 Open `http://<host>:8787`. Images for linux/amd64 and linux/arm64.
 
-## What's new in 0.4.6
+## What's new in 0.4.7
 
-**Deletions that fail**
-- When rsync cannot delete something on the destination (typically files owned by root while the transfer runs as another user), the run now says so: **"Needs manual action"** in the log, in the run summary, in the e-mail (a highlighted box) and on Telegram. The message names the folder and what to do (delete it as an administrator or fix the owner). If rsync skips all deletions because of an I/O error, that is reported too.
+**Repository almost full**
+- A new alert (Telegram, e-mail and the log) when a repository is used above **90%**, and once more at 95%. Change the limit or set it to 0 in **Settings → Notifications**. Space is checked when a repository is mounted or tested and after each transfer; the usage bar in the table turns amber, then red.
 
-**Telegram**
-- The message is reorganized into short sections: headline and route, what needs attention, then a few lines with the key numbers (transferred, deleted, failed, duration and speed, free space, source size).
-
-**Exclude patterns**
-- **lost+found** is now part of the common exclusions. The button is called **Add common system files and folders**.
-
-**Interface**
-- Long paths now wrap in the Repositories table, the Profiles table and the Active transfers card, instead of being cut off.
+**Vanished files**
+- A "file has vanished" warning now names the files.
+- Over SMB, a name with characters SMB does not allow (such as `?` or `:`, or a trailing space or dot) shows up as a short name like `D53DFX~Q` and is **not copied**. The run now says so under "Needs manual action": rename the file, or connect that server with SFTP or NFS.
 
 **Upgrade notes**
 - `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
+- To use SFTP repositories the container needs `devices: ["/dev/fuse:/dev/fuse"]`, which the compose files include. Add it if your copy is older.
 
 Older releases: https://github.com/romeolazar/backup-orchestrator/blob/main/CHANGELOG.md

@@ -11,14 +11,15 @@ import urllib.parse
 import urllib.request
 from email.message import EmailMessage
 
-EVENTS = ("start", "ok", "warn", "error", "stopped", "woke", "poweroff")
+EVENTS = ("start", "ok", "warn", "error", "stopped", "woke", "poweroff", "space")
 DEFAULTS = {
     "appearance": {"accent": "green", "neutral_title": False},
     "telegram": {"enabled": False, "token_enc": "", "chat_id": ""},
     "email": {"enabled": False, "host": "", "port": 587, "security": "starttls", "user": "",
               "password_enc": "", "sender": "", "to": "", "attach_log": "problems"},
-    "events": {"start": False, "ok": True, "warn": True, "error": True, "stopped": False, "woke": False, "poweroff": False},
+    "events": {"start": False, "ok": True, "warn": True, "error": True, "stopped": False, "woke": False, "poweroff": False, "space": True},
     "dry_runs": False,
+    "space_alert": 90,  # percent used at which a repository is reported as almost full; 0 = never
 }
 PRESETS = ("green", "teal", "blue", "purple", "orange", "pink")
 
@@ -31,6 +32,7 @@ LOOK = {
     "stopped": ("was stopped", "#5B6472", "⏹"),
     "woke": ("woke a standby host", "#0D4A8F", "⏰"),
     "poweroff": ("powered a host off", "#5B6472", "🔌"),
+    "space": ("is almost full", "#9A5B00", "💾"),
 }
 
 
@@ -71,7 +73,7 @@ class Notifier:
         c = self.cfg()
         t, e = c["telegram"], c["email"]
         return {
-            "appearance": c["appearance"], "events": c["events"], "dry_runs": c["dry_runs"],
+            "appearance": c["appearance"], "events": c["events"], "dry_runs": c["dry_runs"], "space_alert": c["space_alert"],
             "telegram": {"enabled": t["enabled"], "chat_id": t["chat_id"], "has_token": bool(t["token_enc"])},
             "email": {**{k: e[k] for k in ("enabled", "host", "port", "security", "user", "sender", "to", "attach_log")},
                       "has_password": bool(e["password_enc"])},
@@ -113,6 +115,14 @@ class Notifier:
             e["password_enc"] = sec.enc(em["password"])
         if "events" in body:
             c["events"] = {k: bool((body["events"] or {}).get(k, c["events"][k])) for k in EVENTS}
+        if "space_alert" in body:
+            try:
+                pct = int(body["space_alert"] or 0)
+            except (TypeError, ValueError):
+                raise ValueError("The space alert must be a percentage")
+            if pct and not 50 <= pct <= 99:
+                raise ValueError("The space alert must be between 50 and 99 percent, or 0 to turn it off")
+            c["space_alert"] = pct
         if "dry_runs" in body:
             c["dry_runs"] = bool(body["dry_runs"])
         self.store.set_settings(c)
@@ -280,6 +290,8 @@ def telegram_text(kind, ctx):
         return "\n".join(out)
     if kind == "start":
         return "\n".join(out)
+    if kind == "space":
+        return "\n".join(out + ["", _x(ctx.get("summary", ""))])
     if ctx.get("summary") and kind in ("warn", "error", "stopped") and not (st.get("attention") and kind == "warn"):
         out += ["", _x(ctx["summary"])]
     if st.get("attention") and kind in ("ok", "warn", "error"):
@@ -338,7 +350,8 @@ def log_attachment(kind, ctx, mode):
 PILL = {"start": ("Started", "#0D4A8F", "#E3EEFB"), "ok": ("Finished successfully", "#14663B", "#DFF3E7"),
         "warn": ("Finished with warnings", "#8A5200", "#FCEFD2"), "error": ("Failed", "#B42318", "#FBE4E1"),
         "stopped": ("Stopped", "#4A5361", "#E8EBF0"), "woke": ("Host woken", "#0D4A8F", "#E3EEFB"),
-        "poweroff": ("Host powered off", "#4A5361", "#E8EBF0")}
+        "poweroff": ("Host powered off", "#4A5361", "#E8EBF0"),
+        "space": ("Almost full", "#8A5200", "#FCEFD2")}
 MONO = "'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
 SANS = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 
@@ -407,6 +420,8 @@ def email_parts(kind, ctx):
         details.append(("Hosts woken", ", ".join(ctx["woke"])))
     if ctx.get("poweroff"):
         details.append(("Hosts powered off", ", ".join(ctx["poweroff"])))
+    if kind == "space":
+        details = [("Repository", name), ("Address", ctx.get("route", "")), ("Space", ctx.get("summary", ""))]
     drows = "".join(
         f'<tr><td style="padding:9px 0;width:130px;font:13px {SANS};color:#6B7585;border-bottom:1px solid #EEF1F5" valign="top">{_x(k)}</td>'
         f'<td style="padding:9px 0;font:13px {SANS};color:#10151C;border-bottom:1px solid #EEF1F5;word-break:break-word">{_x(v)}</td></tr>' for k, v in details)

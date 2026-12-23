@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.7
+
+**Repository almost full**
+- A new alert (Telegram, e-mail and the log) when a repository is used above **90%**, and once more at 95%. Change the limit or set it to 0 in **Settings → Notifications**. Space is checked when a repository is mounted or tested and after each transfer; the usage bar in the table turns amber, then red.
+
+**Vanished files**
+- A "file has vanished" warning now names the files.
+- Over SMB, a name with characters SMB does not allow (such as `?` or `:`, or a trailing space or dot) shows up as a short name like `D53DFX~Q` and is **not copied**. The run now says so under "Needs manual action": rename the file, or connect that server with SFTP or NFS.
+
+**Upgrade notes**
+- `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
+- To use SFTP repositories the container needs `devices: ["/dev/fuse:/dev/fuse"]`, which the compose files include. Add it if your copy is older.
+
 ## 0.4.6
 
 **Deletions that fail**

@@ -11,6 +11,7 @@ import uuid
 from collections import deque
 
 from . import __version__, archive, commands, power, retention, schedule
+from .notify import human_bytes
 from .mounts import MountError
 from .validate import DESTRUCTIVE, SEMANTIC, interval_minutes
 
@@ -19,6 +20,8 @@ RSYNC_ERR2 = re.compile(r'^rsync: (?:\[\w+\] )?.*?"(.*)": (.+?) \(\d+\)\s*$')
 DEL_ERR = re.compile(r"^rsync: (?:\[\w+\] )?delete_\w+: \w+\((.*)\) failed: (.+?) \(\d+\)\s*$")
 DEL_NOTEMPTY = re.compile(r"^(?:rsync: )?(?:\[\w+\] )?cannot delete non-empty directory: (.*)$")
 DEL_SKIPPED = "IO error encountered -- skipping file deletion"
+VANISHED = re.compile(r'^file has vanished: "(.*)"\s*$')
+SMB_MANGLED = re.compile(r"^[A-Z0-9_]{1,6}~[A-Z0-9](\.[A-Z0-9_]{1,3})?$")  # Samba's stand-in for a name SMB cannot express
 RSYNC_PROG = re.compile(r"^\s*([\d,]+)\s+(\d+)%\s+(\S+/s)\s+(\d+:\d+:\d+)")
 RCLONE_PROG = re.compile(r"([\d.]+\s*\S+) / ([\d.]+\s*\S+),\s*(\d+)%,\s*([\d.]+\s*\S+/s),\s*ETA\s*(\S+)")
 RCLONE_FILE = re.compile(r"INFO\s+:\s+(.+?): (Copied|Moved|Deleted|Updated|Renamed)\b")
@@ -97,6 +100,7 @@ class Transfer:
         self.del_tops = []    # top-level folders (relative to the destination) holding such items
         self.notempty = 0     # directories that could not be removed because they still hold something
         self.del_skipped = False  # rsync gave up deleting altogether after an I/O error
+        self.vanished = []    # source paths listed by rsync and gone when it tried to read them
         self.open_file = False
         self.verb = VERBS.get(profile["mode"], "Copying") + (" (dry run)" if dry else "")
 
@@ -112,6 +116,11 @@ class Transfer:
             if "ermission" in top or "not permitted" in top:
                 msg += ". Delete them there as an administrator (for example sudo rm -rf) or fix their owner and permissions"
             out.append(msg)
+        bad = [v for v in self.vanished if any(SMB_MANGLED.match(part) for part in v.split("/"))]
+        if bad:
+            out.append(f"{len(bad):,} item(s) on the source cannot be read over SMB (for example \"{bad[0]}\"): the real name "
+                       "has characters SMB does not allow, such as : ? * < > | \" or a trailing space or dot. "
+                       "Rename it on the server, or connect that repository with SFTP or NFS")
         if self.del_skipped:
             out.append("rsync skipped all deletions because of errors earlier in the run. Fix those errors and run the profile again")
         return out
@@ -269,6 +278,7 @@ class Runner:
                 raise RunError(f"Source folder does not exist: {p['src']['path']} on {src['name']}")
             os.makedirs(dst_dir, exist_ok=True)
             status, summary, output = self._execute(tr, src_dir, dst_dir)
+            self._record_usage(dst, mp[dst["id"]])
             try:
                 du = shutil.disk_usage(dst_dir)
                 tr.free = (du.free, du.total)
@@ -324,9 +334,30 @@ class Runner:
     def _record_usage(self, s, path):
         try:
             u = shutil.disk_usage(path)
-            self.store.patch_runtime("sources", s["id"], usage={"total": u.total, "used": u.used, "at": time.time()})
         except OSError:
-            pass
+            return
+        self.store.patch_runtime("sources", s["id"], usage={"total": u.total, "used": u.used, "free": u.free, "at": time.time()})
+        self._check_space(s, u.total, u.free)
+
+    def _check_space(self, s, total, free):
+        """Alert once when a repository crosses the threshold, and once more at 95%; re-arm when it drops below."""
+        if not self.notifier or not total:
+            return
+        limit = self.notifier.cfg()["space_alert"]
+        used = 100 * (total - free) / total
+        level = 0 if not limit or used < limit else 2 if used >= max(95, limit) else 1
+        cur = self.store.get("sources", s["id"]) or {}
+        before = cur.get("runtime", {}).get("space_level", 0)
+        if level == before:
+            return
+        self.store.patch_runtime("sources", s["id"], space_level=level)
+        if level < before:
+            return
+        text = f"{used:.0f}% used, {human_bytes(free)} free of {human_bytes(total)} (alert above {limit}%)"
+        self.log.warn(f"{s['name']} is almost full: {text}")
+        where = s.get("path") if s["type"] == "local" else f"{s.get('host', '')}:{s.get('share', '')}"
+        self.notifier.notify("space", {"name": s["name"], "mode_label": "Repository", "route": where or "",
+                                       "summary": text, "started": time.time(), "dry": False})
 
     def _finish(self, tr, status, summary, output, woke, used=()):
         p = tr.profile
@@ -571,6 +602,10 @@ class Runner:
         return rc, "\n".join(tail)
 
     def _parse(self, tr, line):
+        m = VANISHED.match(line)
+        if m:
+            tr.vanished.append(re.sub(r"^/mnt/src/[^/]+/", "", m.group(1)))
+            return
         if DEL_SKIPPED in line:
             tr.del_skipped = True
             return
@@ -697,6 +732,9 @@ class Runner:
             return "warn", f"{summary}; needs manual action: " + "; ".join(tr.attention()), out
         if engine == "rsync" and rc in (23, 24):
             why = "some files vanished during the run" if rc == 24 else "some files could not be transferred"
+            if rc == 24 and tr.vanished:
+                why = (f"{len(tr.vanished)} file(s) vanished from the source during the run (deleted or renamed meanwhile): "
+                       + ", ".join(tr.vanished[:3]))
             if tr.errs:
                 top = max(tr.errs, key=tr.errs.get)
                 why = f"{sum(tr.errs.values())} file(s) failed: {top}"
