@@ -281,3 +281,24 @@ def test_space_alert_fires_once_per_level(tmp_path):
         r._check_space(src, 100, free)
     assert [c["summary"].split("%")[0] for _, c in sent] == ["91", "96", "91"]
     assert "is almost full" in telegram_text("space", sent[0][1]) and "Repository" in email_parts("space", sent[0][1])[1]
+
+
+def test_email_banner_has_app_name_event_and_inline_logo(tmp_path, monkeypatch):
+    import smtplib
+    from app.notify import Notifier
+    from app.store import Store
+    sent = []
+
+    class Smtp:
+        def __init__(self, *a, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def ehlo(self): pass
+        def send_message(self, m): sent.append(m)
+
+    monkeypatch.setattr(smtplib, "SMTP", Smtp)
+    subj, htm, txt = email_parts("ok", ctx(dry=True))
+    assert "Backup Orchestrator</div>" in htm and "Finished successfully · dry run" in htm and 'src="cid:bo-logo"' in htm
+    Notifier(Store(str(tmp_path)), None).send_email({"host": "h", "to": "a@example.com", "security": "none"}, subj, htm, txt, ("run.log", "x"))
+    images = [p for p in sent[0].walk() if p.get_content_type() == "image/png"]
+    assert len(images) == 1 and images[0]["Content-ID"] == "<bo-logo>" and len(images[0].get_content()) > 500

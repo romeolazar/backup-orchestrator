@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.8
+
+**E-mail**
+- A banner in the colour of the status, with the logo, **Backup Orchestrator** and the event (for example "Finished successfully · dry run").
+- The app's font, **JetBrains Mono**. Apple Mail loads it from Google Fonts; Gmail and Outlook show a monospace font from your system.
+
+**Usage bar**
+- Almost full is now **yellow**, and 95% and above **red**, so the warning no longer looks like an orange accent.
+- New switch **Neutral usage bars** in **Settings → Appearance**: the bar stays grey instead of taking the accent colour.
+
+**Upgrade notes**
+- `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
+
 ## 0.4.7
 
 **Repository almost full**

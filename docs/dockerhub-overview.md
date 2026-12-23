@@ -23,17 +23,17 @@ services:
 
 Open `http://<host>:8787`. Images for linux/amd64 and linux/arm64.
 
-## What's new in 0.4.7
+## What's new in 0.4.8
 
-**Repository almost full**
-- A new alert (Telegram, e-mail and the log) when a repository is used above **90%**, and once more at 95%. Change the limit or set it to 0 in **Settings → Notifications**. Space is checked when a repository is mounted or tested and after each transfer; the usage bar in the table turns amber, then red.
+**E-mail**
+- A banner in the colour of the status, with the logo, **Backup Orchestrator** and the event (for example "Finished successfully · dry run").
+- The app's font, **JetBrains Mono**. Apple Mail loads it from Google Fonts; Gmail and Outlook show a monospace font from your system.
 
-**Vanished files**
-- A "file has vanished" warning now names the files.
-- Over SMB, a name with characters SMB does not allow (such as `?` or `:`, or a trailing space or dot) shows up as a short name like `D53DFX~Q` and is **not copied**. The run now says so under "Needs manual action": rename the file, or connect that server with SFTP or NFS.
+**Usage bar**
+- Almost full is now **yellow**, and 95% and above **red**, so the warning no longer looks like an orange accent.
+- New switch **Neutral usage bars** in **Settings → Appearance**: the bar stays grey instead of taking the accent colour.
 
 **Upgrade notes**
 - `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
-- To use SFTP repositories the container needs `devices: ["/dev/fuse:/dev/fuse"]`, which the compose files include. Add it if your copy is older.
 
 Older releases: https://github.com/romeolazar/backup-orchestrator/blob/main/CHANGELOG.md

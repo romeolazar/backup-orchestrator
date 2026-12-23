@@ -2,6 +2,7 @@
 import copy
 import html
 import json
+import os
 import smtplib
 import ssl
 import threading
@@ -13,7 +14,7 @@ from email.message import EmailMessage
 
 EVENTS = ("start", "ok", "warn", "error", "stopped", "woke", "poweroff", "space")
 DEFAULTS = {
-    "appearance": {"accent": "green", "neutral_title": False},
+    "appearance": {"accent": "green", "neutral_title": False, "neutral_bars": False},
     "telegram": {"enabled": False, "token_enc": "", "chat_id": ""},
     "email": {"enabled": False, "host": "", "port": 587, "security": "starttls", "user": "",
               "password_enc": "", "sender": "", "to": "", "attach_log": "problems"},
@@ -86,7 +87,8 @@ class Notifier:
         accent = str(ap.get("accent", c["appearance"]["accent"]))
         if accent not in PRESETS and not (len(accent) == 7 and accent[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in accent[1:])):
             raise ValueError("Invalid accent colour")
-        c["appearance"] = {"accent": accent, "neutral_title": bool(ap.get("neutral_title", c["appearance"]["neutral_title"]))}
+        c["appearance"] = {"accent": accent, "neutral_title": bool(ap.get("neutral_title", c["appearance"]["neutral_title"])),
+                           "neutral_bars": bool(ap.get("neutral_bars", c["appearance"]["neutral_bars"]))}
         tg = body.get("telegram") or {}
         c["telegram"]["enabled"] = bool(tg.get("enabled", c["telegram"]["enabled"]))
         c["telegram"]["chat_id"] = str(tg.get("chat_id", c["telegram"]["chat_id"])).strip()
@@ -186,6 +188,9 @@ class Notifier:
         msg["To"] = e["to"]
         msg.set_content(txt)
         msg.add_alternative(htm, subtype="html")
+        if f"cid:{LOGO_CID}" in htm:  # inline image: mail programs do not show SVG or remote pictures reliably
+            with open(LOGO_FILE, "rb") as f:
+                msg.get_payload()[-1].add_related(f.read(), "image", "png", cid=f"<{LOGO_CID}>", disposition="inline", filename="logo.png")
         if attachment:
             msg.add_attachment(attachment[1].encode("utf-8", "replace"), maintype="text", subtype="plain", filename=attachment[0])
         port, sec = int(e.get("port") or 587), e.get("security", "starttls")
@@ -347,27 +352,27 @@ def log_attachment(kind, ctx, mode):
     return f"{slug}-{stamp}.log", head + out[-400000:] + "\n"
 
 
-PILL = {"start": ("Started", "#0D4A8F", "#E3EEFB"), "ok": ("Finished successfully", "#14663B", "#DFF3E7"),
-        "warn": ("Finished with warnings", "#8A5200", "#FCEFD2"), "error": ("Failed", "#B42318", "#FBE4E1"),
-        "stopped": ("Stopped", "#4A5361", "#E8EBF0"), "woke": ("Host woken", "#0D4A8F", "#E3EEFB"),
-        "poweroff": ("Host powered off", "#4A5361", "#E8EBF0"),
-        "space": ("Almost full", "#8A5200", "#FCEFD2")}
-MONO = "'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
-SANS = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+EVENT_LABEL = {"start": "Started", "ok": "Finished successfully", "warn": "Finished with warnings", "error": "Failed",
+        "stopped": "Stopped", "woke": "Host woken", "poweroff": "Host powered off", "space": "Almost full"}
+LOGO_CID = "bo-logo"
+LOGO_FILE = os.path.join(os.path.dirname(__file__), "static", "email-logo.png")
+# The app's font. Apple Mail loads it from Google Fonts; Gmail and Outlook ignore that and use the monospace fallbacks.
+FONT = "'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
+FONT_LINK = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap">'
 
 
 def _tile(label, value, sub=""):
-    sub_html = f'<div style="font:12px {SANS};color:#6B7585;margin-top:2px">{_x(sub)}</div>' if sub else ""
+    sub_html = f'<div style="font:12px {FONT};color:#6B7585;margin-top:2px">{_x(sub)}</div>' if sub else ""
     return (f'<td width="33%" valign="top" style="padding:6px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
             f'style="background:#F6F8FB;border:1px solid #E3E8EF;border-radius:10px"><tr><td style="padding:12px 14px">'
-            f'<div style="font:600 11px {SANS};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">{_x(label)}</div>'
-            f'<div style="font:700 20px {SANS};color:#10151C;margin-top:4px">{_x(value)}</div>{sub_html}'
+            f'<div style="font:600 11px {FONT};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">{_x(label)}</div>'
+            f'<div style="font:700 20px {FONT};color:#10151C;margin-top:4px">{_x(value)}</div>{sub_html}'
             f'</td></tr></table></td>')
 
 
 def email_parts(kind, ctx):
     head, colour, _ = LOOK[kind]
-    pill, pill_fg, pill_bg = PILL[kind]
+    label = EVENT_LABEL[kind]
     name = ctx["name"]
     subject = f"[Backup Orchestrator] {name} {head}"
     finished = kind in ("ok", "warn", "error", "stopped")
@@ -405,7 +410,7 @@ def email_parts(kind, ctx):
     if finished and st.get("free") is not None and st.get("disk_total"):
         used = max(0, min(100, round(100 * (st["disk_total"] - st["free"]) / st["disk_total"])))
         bar = "#B42318" if used >= 90 else "#9A5B00" if used >= 80 else colour
-        space = (f'<div style="margin-top:18px;font:600 12px {SANS};color:#3B4350">{_x(ctx.get("dst_name") or "Destination")} free space: '
+        space = (f'<div style="margin-top:18px;font:600 12px {FONT};color:#3B4350">{_x(ctx.get("dst_name") or "Destination")} free space: '
                  f'<span style="color:#10151C">{_x(human_bytes(st["free"]))}</span> of {_x(human_bytes(st["disk_total"]))} ({used}% used)</div>'
                  f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px"><tr>'
                  f'<td width="{used}%" height="8" style="background:{bar};border-radius:4px"></td><td height="8" style="background:#E3E8EF;border-radius:4px"></td></tr></table>')
@@ -423,46 +428,48 @@ def email_parts(kind, ctx):
     if kind == "space":
         details = [("Repository", name), ("Address", ctx.get("route", "")), ("Space", ctx.get("summary", ""))]
     drows = "".join(
-        f'<tr><td style="padding:9px 0;width:130px;font:13px {SANS};color:#6B7585;border-bottom:1px solid #EEF1F5" valign="top">{_x(k)}</td>'
-        f'<td style="padding:9px 0;font:13px {SANS};color:#10151C;border-bottom:1px solid #EEF1F5;word-break:break-word">{_x(v)}</td></tr>' for k, v in details)
+        f'<tr><td style="padding:9px 0;width:130px;font:13px {FONT};color:#6B7585;border-bottom:1px solid #EEF1F5" valign="top">{_x(k)}</td>'
+        f'<td style="padding:9px 0;font:13px {FONT};color:#10151C;border-bottom:1px solid #EEF1F5;word-break:break-word">{_x(v)}</td></tr>' for k, v in details)
 
     tail = ""
     if ctx.get("output_tail") and kind in ("warn", "error"):
         lines = "\n".join(ctx["output_tail"].splitlines()[-15:])
-        tail = (f'<div style="margin-top:22px;font:600 12px {SANS};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">Last lines of the log</div>'
-                f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {MONO};white-space:pre-wrap;word-break:break-word">{_x(lines)}</pre>')
+        tail = (f'<div style="margin-top:22px;font:600 12px {FONT};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">Last lines of the log</div>'
+                f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {FONT};white-space:pre-wrap;word-break:break-word">{_x(lines)}</pre>')
     sample = deleted_sample(ctx, 20) if finished and kind != "error" else []
     if sample:
         total = st.get("deleted", len(sample))
         more = f"\n... and {total - len(sample):,} more" if total > len(sample) else ""
-        tail += (f'<div style="margin-top:22px;font:600 12px {SANS};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">'
+        tail += (f'<div style="margin-top:22px;font:600 12px {FONT};letter-spacing:.06em;text-transform:uppercase;color:#6B7585">'
                  f'{"Would be deleted" if dry else "Deleted"}, first {len(sample)}</div>'
-                 f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {MONO};'
+                 f'<pre style="margin:8px 0 0;background:#0F1318;color:#D8DEE9;padding:14px;border-radius:10px;font:12px/1.55 {FONT};'
                  f'white-space:pre-wrap;word-break:break-word">{_x(chr(10).join(sample) + more)}</pre>')
     if st.get("attention") and finished:
         items = "".join(f'<li style="margin:4px 0">{_x(t)}</li>' for t in st["attention"])
-        tail = (f'<div style="margin-top:18px;padding:14px 16px;background:#FCEFD2;border:1px solid #E8C97A;border-radius:10px;font:13px {SANS};color:#5C3A00">'
-                f'<div style="font:700 13px {SANS};margin-bottom:4px">Needs manual action</div><ul style="margin:6px 0 0;padding-left:18px">{items}</ul></div>') + tail
+        tail = (f'<div style="margin-top:18px;padding:14px 16px;background:#FCEFD2;border:1px solid #E8C97A;border-radius:10px;font:13px {FONT};color:#5C3A00">'
+                f'<div style="font:700 13px {FONT};margin-bottom:4px">Needs manual action</div><ul style="margin:6px 0 0;padding-left:18px">{items}</ul></div>') + tail
     note = ""
     if ctx.get("attached"):
-        note = f'<div style="margin-top:14px;font:12px {SANS};color:#6B7585">The full log is attached: {_x(ctx["attached"])}</div>'
+        note = f'<div style="margin-top:14px;font:12px {FONT};color:#6B7585">The full log is attached: {_x(ctx["attached"])}</div>'
 
-    htm = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;background:#EEF1F5;font-family:{SANS}">
+    htm = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{FONT_LINK}</head>
+<body style="margin:0;background:#EEF1F5;font-family:{FONT}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:28px 12px">
 <table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid #DDE2E9">
-<tr><td height="6" style="background:{colour};font-size:0;line-height:0">&nbsp;</td></tr>
-<tr><td style="padding:24px 28px 8px">
-<div style="font:600 12px {SANS};letter-spacing:.08em;text-transform:uppercase;color:#6B7585">Backup Orchestrator</div>
-<div style="font:700 24px {SANS};color:#10151C;margin-top:8px">{_x(name)}</div>
-<div style="margin-top:12px"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background:{pill_bg};color:{pill_fg};font:700 12px {SANS}">{_x(pill)}{' · dry run' if dry else ''}</span></div>
-</td></tr>
+<tr><td bgcolor="{colour}" style="background:{colour};padding:18px 28px">
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td width="56" valign="middle"><img src="cid:{LOGO_CID}" width="56" height="56" alt="" style="display:block;border:0"></td>
+<td valign="middle" style="padding-left:16px">
+<div style="font:700 19px {FONT};color:#FFFFFF">Backup Orchestrator</div>
+<div style="font:600 14px {FONT};color:#FFFFFF;margin-top:4px">{_x(label)}{' · dry run' if dry else ''}</div>
+</td></tr></table></td></tr>
+<tr><td style="padding:22px 28px 6px"><div style="font:700 24px {FONT};color:#10151C">{_x(name)}</div></td></tr>
 <tr><td style="padding:12px 28px 4px">{tiles_html}{space}</td></tr>
 <tr><td style="padding:16px 28px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{drows}</table>{tail}{note}</td></tr>
-<tr><td style="padding:16px 28px;background:#F6F8FB;border-top:1px solid #E3E8EF;font:12px {SANS};color:#6B7585">Sent by Backup Orchestrator {_x(ctx.get("version", ""))}</td></tr>
+<tr><td style="padding:16px 28px;background:#F6F8FB;border-top:1px solid #E3E8EF;font:12px {FONT};color:#6B7585">Sent by Backup Orchestrator {_x(ctx.get("version", ""))}</td></tr>
 </table></td></tr></table></body></html>"""
 
-    lines_txt = [f"{name} - {pill}{' (dry run)' if dry else ''}", ""]
+    lines_txt = [f"Backup Orchestrator: {name} - {label}{' (dry run)' if dry else ''}", ""]
     lines_txt += [f"{k}: {v}" for k, v in details]
     for label, value, sub in tiles:
         lines_txt.append(f"{label}: {value}{' ' + sub if sub else ''}")

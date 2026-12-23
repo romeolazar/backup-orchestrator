@@ -787,8 +787,8 @@ const EVENTS = [["start", "A job starts"], ["ok", "A job finishes successfully"]
 let accentSel = "green";
 function applyAppearance() {
   if (!S.settings || $("#setDlg").open) return;
-  const a = S.settings.appearance, key = a.accent + "|" + a.neutral_title;
-  if (lastHtml.appearance !== key) { lastHtml.appearance = key; BOTheme.setAccent(a.accent, a.neutral_title); }
+  const a = S.settings.appearance, key = a.accent + "|" + a.neutral_title + "|" + a.neutral_bars;
+  if (lastHtml.appearance !== key) { lastHtml.appearance = key; BOTheme.setAccent(a.accent, a.neutral_title, a.neutral_bars); }
 }
 function paintSwatches() {
   const hexOf = (a) => BOTheme.hex(a), custom = !BOTheme.PRESETS[accentSel];
@@ -799,7 +799,7 @@ function setMsg(id, text, ok) { const m = $(id); m.hidden = !text; m.textContent
 function openSettings() {
   const c = S.settings; if (!c) return;
   accentSel = c.appearance.accent; paintSwatches(); paintThemeSeg(); showTab("appearance");
-  $("#st_neutral").checked = c.appearance.neutral_title;
+  $("#st_neutral").checked = c.appearance.neutral_title; $("#st_bars").checked = c.appearance.neutral_bars;
   $("#evGrid").innerHTML = EVENTS.map(([k, t]) => `<label class="chk"><input type="checkbox" data-ev="${k}" ${c.events[k] ? "checked" : ""}> ${t}</label>`).join("");
   $("#st_dry").checked = c.dry_runs; $("#st_space").value = c.space_alert;
   $("#tg_on").checked = c.telegram.enabled; $("#tg_token").value = ""; $("#tg_token").placeholder = c.telegram.has_token ? "Saved (leave empty to keep)" : "123456:ABC… from @BotFather";
@@ -814,21 +814,22 @@ const tgBody = () => ({ telegram: { token: $("#tg_token").value, chat_id: $("#tg
 const emBody = () => ({ email: { host: $("#em_host").value, port: $("#em_port").value, security: $("#em_sec").value, user: $("#em_user").value, password: $("#em_pass").value, sender: $("#em_from").value, to: $("#em_to").value, attach_log: $("#em_attach").value } });
 function settingsBody() {
   const events = {}; $$("#evGrid [data-ev]").forEach((i) => { events[i.dataset.ev] = i.checked; });
-  return { appearance: { accent: accentSel, neutral_title: $("#st_neutral").checked }, events, dry_runs: $("#st_dry").checked, space_alert: $("#st_space").value,
+  return { appearance: { accent: accentSel, neutral_title: $("#st_neutral").checked, neutral_bars: $("#st_bars").checked }, events, dry_runs: $("#st_dry").checked, space_alert: $("#st_space").value,
     telegram: { enabled: $("#tg_on").checked, ...tgBody().telegram }, email: { enabled: $("#em_on").checked, ...emBody().email } };
 }
 $("#settingsBtn").addEventListener("click", openSettings);
 $("#swatches").addEventListener("click", (e) => {
   const b = e.target.closest("[data-sw]"); if (!b) return;
-  accentSel = b.dataset.sw; BOTheme.setAccent(accentSel, $("#st_neutral").checked); paintSwatches();
+  accentSel = b.dataset.sw; previewAccent(); paintSwatches();
 });
 $("#swatches").addEventListener("input", (e) => {
   if (e.target.id !== "st_color") return;
-  accentSel = e.target.value.toUpperCase(); BOTheme.setAccent(accentSel, $("#st_neutral").checked);
+  accentSel = e.target.value.toUpperCase(); previewAccent();
   $$("#swatches .sw").forEach((b) => b.setAttribute("aria-pressed", "false")); $(".swc").dataset.on = "true";
 });
-$("#st_neutral").addEventListener("change", () => BOTheme.setAccent(accentSel, $("#st_neutral").checked));
-$("#setDlg").addEventListener("close", () => { delete lastHtml.appearance; if (S.settings) { const a = S.settings.appearance; BOTheme.setAccent(a.accent, a.neutral_title); } });
+const previewAccent = () => BOTheme.setAccent(accentSel, $("#st_neutral").checked, $("#st_bars").checked);
+["#st_neutral", "#st_bars"].forEach((id) => $(id).addEventListener("change", previewAccent));
+$("#setDlg").addEventListener("close", () => { delete lastHtml.appearance; if (S.settings) { const a = S.settings.appearance; BOTheme.setAccent(a.accent, a.neutral_title, a.neutral_bars); } });
 $("#setSave").addEventListener("click", async () => {
   try { S.settings = await api("PUT", "/api/settings", settingsBody()); $("#setDlg").close(); toast("Settings saved."); }
   catch (e) { setMsg("#setMsg", e.message, false); }
