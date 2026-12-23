@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.9
+
+**Usage bar**
+- The bar is **yellow from 70%** and **red from 90%** used. These levels are only visual; the "repository is almost full" notification keeps its own limit (90% by default) in **Settings → Notifications**.
+- The switch in **Settings → Appearance** is now **Traffic-light usage bars**: below 70% the bar is **green** instead of the accent colour. If you had "Neutral usage bars" on, the bars turn from grey to green.
+
+**Upgrade notes**
+- `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
+
 ## 0.4.8
 
 **E-mail**

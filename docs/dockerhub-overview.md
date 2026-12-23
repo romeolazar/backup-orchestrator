@@ -23,15 +23,11 @@ services:
 
 Open `http://<host>:8787`. Images for linux/amd64 and linux/arm64.
 
-## What's new in 0.4.8
-
-**E-mail**
-- A banner in the colour of the status, with the logo, **Backup Orchestrator** and the event (for example "Finished successfully · dry run").
-- The app's font, **JetBrains Mono**. Apple Mail loads it from Google Fonts; Gmail and Outlook show a monospace font from your system.
+## What's new in 0.4.9
 
 **Usage bar**
-- Almost full is now **yellow**, and 95% and above **red**, so the warning no longer looks like an orange accent.
-- New switch **Neutral usage bars** in **Settings → Appearance**: the bar stays grey instead of taking the accent colour.
+- The bar is **yellow from 70%** and **red from 90%** used. These levels are only visual; the "repository is almost full" notification keeps its own limit (90% by default) in **Settings → Notifications**.
+- The switch in **Settings → Appearance** is now **Traffic-light usage bars**: below 70% the bar is **green** instead of the accent colour. If you had "Neutral usage bars" on, the bars turn from grey to green.
 
 **Upgrade notes**
 - `docker compose pull && docker compose up -d`, then a hard refresh in the browser.

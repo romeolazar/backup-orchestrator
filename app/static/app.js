@@ -181,9 +181,9 @@ function statusGroup(s) {
   return cls === "ok" ? "ok" : s.status === "standby" ? "standby" : cls === "err" ? "err" : "";
 }
 let repoSort = { key: "", dir: 1 };
-function fullness(u) {
-  const limit = S.settings ? S.settings.space_alert : 90, used = 100 * (u.total - (u.free ?? u.total - u.used)) / u.total;
-  return !limit || used < limit ? "" : used >= Math.max(95, limit) ? "crit" : "high";
+function fullness(u) {  // bar colour only; the notification limit is a separate setting
+  const used = 100 * (u.total - (u.free ?? u.total - u.used)) / u.total;
+  return used >= 90 ? "crit" : used >= 70 ? "high" : "";
 }
 const REPO_COLS = [["name", "Name"], ["type", "Type"], ["addr", "Address"], ["power", "Power"], ["used", "Used"], ["status", "Status"]];
 const REPO_FILTERS = {
