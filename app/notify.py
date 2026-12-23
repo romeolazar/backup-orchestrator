@@ -14,7 +14,7 @@ from email.message import EmailMessage
 
 EVENTS = ("start", "ok", "warn", "error", "stopped", "woke", "poweroff", "space")
 DEFAULTS = {
-    "appearance": {"accent": "green", "neutral_title": False, "neutral_bars": False},
+    "appearance": {"accent": "green", "traffic_bars": False},
     "telegram": {"enabled": False, "token_enc": "", "chat_id": ""},
     "email": {"enabled": False, "host": "", "port": 587, "security": "starttls", "user": "",
               "password_enc": "", "sender": "", "to": "", "attach_log": "problems"},
@@ -68,7 +68,13 @@ class Notifier:
 
     # ---- settings -----------------------------------------------------
     def cfg(self):
-        return _merge(DEFAULTS, self.store.settings())
+        saved = self.store.settings()
+        ap = saved.get("appearance") or {}
+        if "traffic_bars" not in ap and ap.get("neutral_bars"):  # name used up to 0.4.9
+            ap["traffic_bars"] = True
+        c = _merge(DEFAULTS, saved)
+        c["appearance"] = {k: c["appearance"][k] for k in DEFAULTS["appearance"]}
+        return c
 
     def public(self):
         c = self.cfg()
@@ -87,8 +93,7 @@ class Notifier:
         accent = str(ap.get("accent", c["appearance"]["accent"]))
         if accent not in PRESETS and not (len(accent) == 7 and accent[0] == "#" and all(ch in "0123456789abcdefABCDEF" for ch in accent[1:])):
             raise ValueError("Invalid accent colour")
-        c["appearance"] = {"accent": accent, "neutral_title": bool(ap.get("neutral_title", c["appearance"]["neutral_title"])),
-                           "neutral_bars": bool(ap.get("neutral_bars", c["appearance"]["neutral_bars"]))}
+        c["appearance"] = {"accent": accent, "traffic_bars": bool(ap.get("traffic_bars", c["appearance"]["traffic_bars"]))}
         tg = body.get("telegram") or {}
         c["telegram"]["enabled"] = bool(tg.get("enabled", c["telegram"]["enabled"]))
         c["telegram"]["chat_id"] = str(tg.get("chat_id", c["telegram"]["chat_id"])).strip()

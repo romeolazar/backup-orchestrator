@@ -37,10 +37,9 @@
     setPref: function (p) { localStorage.setItem("bo-theme", p); T.apply(); },
     accent: function () { return localStorage.getItem("bo-accent") || "green"; },
     hex: function (a) { return PRESETS[a] || a; },
-    setAccent: function (a, neutral, neutralBars) {
+    setAccent: function (a, trafficBars) {
       localStorage.setItem("bo-accent", a);
-      localStorage.setItem("bo-neutral", neutral ? "1" : "");
-      localStorage.setItem("bo-neutral-bars", neutralBars ? "1" : "");
+      localStorage.setItem("bo-traffic-bars", trafficBars ? "1" : "");
       T.apply();
     },
     apply: function () {
@@ -56,8 +55,7 @@
         v = { "--acc": hsl(h, s, a), "--acc2": hsl(h, s, a - 0.06), "--onacc": "#fff", "--title": hsl(h, s, Math.min(l, 0.27)),
           "--selbg": hsl(h, Math.min(s, 0.55), 0.93), "--selfg": hsl(h, s, Math.min(l, 0.27)) };
       }
-      if (localStorage.getItem("bo-neutral")) v["--title"] = "var(--ink)";
-      root.dataset.neutralBars = localStorage.getItem("bo-neutral-bars") ? "1" : "";
+      root.dataset.trafficBars = localStorage.getItem("bo-traffic-bars") ? "1" : "";
       root.dataset.theme = mode; root.dataset.pref = T.pref(); root.style.colorScheme = mode;
       for (var k in v) root.style.setProperty(k, v[k]);
       T.paintLogo(c[0], c[1]);

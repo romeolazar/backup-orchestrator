@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.10
+
+**Usage bar**
+- **Traffic-light usage bars on** (Settings → Appearance): green below 70%, yellow from 70%, red from 90%.
+- **Off**: the bars use the accent colour only, however full the repository is. The "almost full" notification still applies.
+
+**Appearance**
+- The **Neutral app title** switch is gone; the title always takes the accent colour.
+
+**Upgrade notes**
+- `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
+- If you had the usage bar switch on, it stays on.
+
 ## 0.4.9
 
 **Usage bar**

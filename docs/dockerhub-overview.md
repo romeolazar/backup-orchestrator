@@ -23,13 +23,17 @@ services:
 
 Open `http://<host>:8787`. Images for linux/amd64 and linux/arm64.
 
-## What's new in 0.4.9
+## What's new in 0.4.10
 
 **Usage bar**
-- The bar is **yellow from 70%** and **red from 90%** used. These levels are only visual; the "repository is almost full" notification keeps its own limit (90% by default) in **Settings → Notifications**.
-- The switch in **Settings → Appearance** is now **Traffic-light usage bars**: below 70% the bar is **green** instead of the accent colour. If you had "Neutral usage bars" on, the bars turn from grey to green.
+- **Traffic-light usage bars on** (Settings → Appearance): green below 70%, yellow from 70%, red from 90%.
+- **Off**: the bars use the accent colour only, however full the repository is. The "almost full" notification still applies.
+
+**Appearance**
+- The **Neutral app title** switch is gone; the title always takes the accent colour.
 
 **Upgrade notes**
 - `docker compose pull && docker compose up -d`, then a hard refresh in the browser.
+- If you had the usage bar switch on, it stays on.
 
 Older releases: https://github.com/romeolazar/backup-orchestrator/blob/main/CHANGELOG.md

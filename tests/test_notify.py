@@ -302,3 +302,11 @@ def test_email_banner_has_app_name_event_and_inline_logo(tmp_path, monkeypatch):
     Notifier(Store(str(tmp_path)), None).send_email({"host": "h", "to": "a@example.com", "security": "none"}, subj, htm, txt, ("run.log", "x"))
     images = [p for p in sent[0].walk() if p.get_content_type() == "image/png"]
     assert len(images) == 1 and images[0]["Content-ID"] == "<bo-logo>" and len(images[0].get_content()) > 500
+
+
+def test_old_neutral_bars_setting_turns_into_traffic_bars(tmp_path):
+    from app.notify import Notifier
+    from app.store import Store
+    st = Store(str(tmp_path))
+    st.set_settings({"appearance": {"accent": "blue", "neutral_title": True, "neutral_bars": True}})
+    assert Notifier(st, None).cfg()["appearance"] == {"accent": "blue", "traffic_bars": True}
